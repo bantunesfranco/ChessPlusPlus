@@ -41,7 +41,7 @@ namespace chess
             }
         }
 
-        return score;//(board.side_to_move() == WHITE) ? score : -score;
+        return (board.side_to_move() == WHITE) ? score : -score;
     }
 
     Score Evaluator::Impl::get_material(const Board& board, const Color color)
@@ -99,20 +99,3 @@ namespace chess
     }
 
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

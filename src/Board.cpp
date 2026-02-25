@@ -75,8 +75,10 @@ namespace chess
         void remove_piece(Color color, PieceType type, Square sq);
         void place_piece(Color color, PieceType type, Square sq);
         void move_piece(Color color, PieceType type, Square from, Square to);
-        void apply_move(const Move& move);
-        void restore_from_history();
+        void make_move(const Move& move);
+        void undo_move();
+        void make_null_move();
+        void undo_null_move();
         std::pair<Square, Square> castling_rook_squares(Square king_to);
 
         [[nodiscard]] Square find_king(Color color) const;
@@ -153,8 +155,10 @@ namespace chess
                 const auto target  = get_piece_at(to);
                 const auto rank_to = square_rank(to);
 
-                if (target && target->type == KING)
+                if (!target.has_value() || target->type == KING)
                     continue;  // Can't capture the king or own pieces
+
+                assert(target.has_value() && "There should be a piece on the target square for a capture move");
 
                 // Check for promotion - normal or capture
                 if ((color == WHITE && rank_to == RANK_8) || (color == BLACK && rank_to == RANK_1))
@@ -230,7 +234,11 @@ namespace chess
             while (captures)
             {
                 const auto to = (Square)internal::lsb(captures);
-                if (get_piece_at(to)->type != KING)   // never generate king captures
+                const auto target = get_piece_at(to);
+
+                assert(target.has_value() && "There should be a piece on the target square for a capture move");
+
+                if (target->type != KING)   // never generate king captures
                     moves.add(Move(from, to, MoveFlag::CAPTURE));
 
                 captures &= captures - 1;
@@ -287,7 +295,11 @@ namespace chess
         while (captures)
         {
             const auto to = (Square)internal::lsb(captures);
-            if (get_piece_at(to)->type != KING)
+            const auto target = get_piece_at(to);
+
+            assert(target.has_value() && "There should be a piece on the target square for a capture move");
+
+            if (target->type != KING)
                 moves.add(Move(from, to, MoveFlag::CAPTURE));
 
             captures &= captures - 1;
@@ -392,7 +404,11 @@ namespace chess
         while (captures)
         {
             const auto to = (Square)internal::lsb(captures);
-            if (get_piece_at(to)->type != KING)
+            const auto target = get_piece_at(to);
+
+            assert(target.has_value() && "There should be a piece on the target square for a capture move");
+
+            if (target->type != KING)
                 moves.add(Move(sq, to, MoveFlag::CAPTURE));
 
             captures &= captures - 1;
@@ -414,18 +430,18 @@ namespace chess
     //     }
     // }
 
-    void Board::Impl::generate_rook_moves(Square sq, MoveList& moves) const
+    void Board::Impl::generate_rook_moves(const Square sq, MoveList& moves) const
     {
         const Color us = position.side_to_move;
         const Bitboard enemy = position.occupancy[us ^ 1];
 
-        Bitboard attacks = internal::rook_attacks(sq, position.occupancy_all);
+        const Bitboard attacks = internal::rook_attacks(sq, position.occupancy_all);
 
         // Quiet moves
         Bitboard quiet = attacks & ~position.occupancy_all;
         while (quiet)
         {
-            Square to = (Square)internal::lsb(quiet);
+            const auto to = (Square)internal::lsb(quiet);
             moves.add(Move(sq, to, MoveFlag::NORMAL));
             quiet &= quiet - 1;
         }
@@ -434,9 +450,11 @@ namespace chess
         Bitboard captures = attacks & enemy;
         while (captures)
         {
-            Square to = (Square)internal::lsb(captures);
-
+            const auto to = (Square)internal::lsb(captures);
             const auto target = get_piece_at(to);
+
+            assert(target.has_value() && "There should be a piece on the target square for a capture move");
+
             if (target->type != KING)   // never generate king captures
                 moves.add(Move(sq, to, MoveFlag::CAPTURE));
 
@@ -480,7 +498,11 @@ namespace chess
         while (captures)
         {
             const auto to = (Square)internal::lsb(captures);
-            if (get_piece_at(to)->type != KING)
+            const auto target = get_piece_at(to);
+
+            assert(target.has_value() && "There should be a piece on the target square for a capture move");
+
+            if (target->type != KING)
                 moves.add(Move(sq, to, MoveFlag::CAPTURE));
 
             captures &= captures - 1;
@@ -494,10 +516,19 @@ namespace chess
 
         if (clear) moves.clear();
         for (const Move& move : pseudo_moves) {;
-            apply_move(move);
-            if (is_king_under_attack(position.side_to_move))
+            make_move(move);
+
+            // After apply_move(), side_to_move has switched
+            // Check if the opponent (now to move) is in check
+            const bool is_check = is_in_check(position.side_to_move);
+
+            // Also verify the move was legal (we didn't leave our own king in check)
+            const bool is_legal = !is_in_check(COLORS[position.side_to_move ^ 1]);
+
+            if (is_check && is_legal)
                 moves.add(move);
-            restore_from_history();
+
+            undo_move();
         }
     }
 
@@ -584,17 +615,36 @@ namespace chess
     }
 
     std::optional<Square> Board::Impl::calculate_new_en_passant(const Move move) {
+        const auto piece_opt = get_piece_at(move.to());
+        assert(piece_opt.has_value());
 
-        if (move.flag() == MoveFlag::NORMAL) {
-            const auto from_rank = square_rank(move.from());
-            const auto to_rank = square_rank(move.to());
+        if (move.flag() != MoveFlag::NORMAL || piece_opt->type != PAWN) return std::nullopt;
 
-            if (std::abs(from_rank - to_rank) == 2) {  // Pawn moved 2 squares
-                if (from_rank < to_rank)  // Moving up the board
-                    return SQUARES[move.from() + 8];
-                // Moving down the board
-                return SQUARES[move.from() - 8];
-            }
+        const auto from_rank = square_rank(move.from());
+        const auto to_rank = square_rank(move.to());
+
+        if (std::abs(from_rank - to_rank) != 2) return std::nullopt;
+
+        const int offset = (to_rank > from_rank) ? -8 : 8;
+        Square ep_sq = SQUARES[move.to() + offset];
+
+        // Validate: there must be an enemy pawn that can actually capture
+        const Color moving_color = position.side_to_move;  // Current side (before side switch)
+        const Color enemy_color = COLORS[moving_color ^ 1];
+        const Bitboard enemy_pawns = position.pieces[enemy_color][PAWN];
+
+        // Enemy pawn must be on the same rank as the moved pawn, adjacent file
+        const Rank pawn_rank = square_rank(move.to());
+
+        // Check left and right of en passant square
+        for (int i = -1; i <= 1; i += 2)
+        {
+            const int sq = move.to() + i;
+            if (sq < A1 || sq > H8) continue;
+            if (square_rank((Square)sq) != pawn_rank) continue;
+            if (!internal::get_bit(enemy_pawns, SQUARES[sq])) continue;
+
+            return ep_sq;
         }
 
         return std::nullopt;
@@ -613,7 +663,7 @@ namespace chess
         place_piece(color, type, to);
     }
 
-    void Board::Impl::apply_move(const Move& move)
+    void Board::Impl::make_move(const Move& move)
     {
         const Square from = move.from();
         const Square to   = move.to();
@@ -641,21 +691,32 @@ namespace chess
         // ------------------------------------------------
         // 1. Handle capture
         // ------------------------------------------------
-        if (move.flag() == MoveFlag::EN_PASSANT)
+        if (move.is_en_passant())
         {
             assert(type == PAWN);
 
             const int offset = (color == WHITE) ? -8 : +8;
             const Square ep_sq = position.en_passant_square.value();
+
+            if (!get_piece_at(SQUARES[ep_sq + offset]).has_value()) { asm("int3") ;}
+            assert(get_piece_at(SQUARES[ep_sq + offset]).has_value() && "Expected to capture a pawn en passant, but no pawn found");
             remove_piece(enemy, PAWN, SQUARES[ep_sq + offset]);
         }
-        else if (move.flag() == MoveFlag::CAPTURE || move.flag() == MoveFlag::CAPTURE_PROMOTION)
+        else if (captured_piece.has_value() && move.is_capture())
         {
-            const auto captured = get_piece_at(to);
-            assert(captured.has_value());
-            assert(captured->type != KING);
+            assert(!move.is_en_passant() && "En passant captures should be handled in the previous block");
 
-            remove_piece(captured->color, captured->type, to);
+            if (!captured_piece.has_value()) {
+                std::cout << "Error: Expected a piece to be captured, but no piece found on the destination square." << std::endl;
+                std::cout << "Current fen: " << position_to_fen() << std::endl;
+                std::cout << "Current position:" << board_to_ascii() << std::endl;
+            }
+
+            assert(captured_piece.has_value());
+
+            const auto [enemy_color, enemy_type] = captured_piece.value();
+            assert(enemy_type != KING);  // Can't capture the king
+            remove_piece(enemy_color, enemy_type, to);
         }
 
         // ------------------------------------------------
@@ -663,7 +724,7 @@ namespace chess
         // ------------------------------------------------
         remove_piece(color, type, from);
 
-        if (move.flag() == MoveFlag::PROMOTION || move.flag() == MoveFlag::CAPTURE_PROMOTION)
+        if (move.is_promotion())
             place_piece(color, move.promotion(), to);
         else
             place_piece(color, type, to);
@@ -671,7 +732,7 @@ namespace chess
         // ------------------------------------------------
         // 3. Castling (move rook)
         // ------------------------------------------------
-        if (move.flag() == MoveFlag::CASTLING) {
+        if (move.is_castling()) {
             const auto [rook_from, rook_to] = castling_rook_squares(to);
             move_piece(color, ROOK, rook_from, rook_to);
         }
@@ -696,10 +757,7 @@ namespace chess
         position.castle_rights     = new_castle;
         position.en_passant_square = new_ep;
 
-        const bool resets_clock = (type == PAWN)
-            || (move.flag() == MoveFlag::CAPTURE)
-            || (move.flag() == MoveFlag::EN_PASSANT)
-            || (move.flag() == MoveFlag::CAPTURE_PROMOTION);
+        const bool resets_clock = (type == PAWN) || move.is_capture();
         position.halfmove_clock = resets_clock ? 0 : position.halfmove_clock + 1;
 
         position.side_to_move = enemy;
@@ -710,7 +768,7 @@ namespace chess
         update_occupancy();
     }
 
-    void Board::Impl::restore_from_history()
+    void Board::Impl::undo_move()
     {
         const MoveUndo undo = undo_history.back();
         undo_history.pop_back();
@@ -726,17 +784,10 @@ namespace chess
         const auto [color, type] = piece_opt.value();
         const Color enemy = COLORS[color ^ 1];
 
-        const bool is_promotion =
-            move.flag() == MoveFlag::PROMOTION ||
-            move.flag() == MoveFlag::CAPTURE_PROMOTION;
-
-        const bool is_en_passant =
-            move.flag() == MoveFlag::EN_PASSANT;
-
         // ------------------------------------------------
         // 1. Move piece back
         // ------------------------------------------------
-        if (is_promotion)
+        if (move.is_promotion())
         {
             // Remove promoted piece
             remove_piece(color, move.promotion(), to);
@@ -752,17 +803,19 @@ namespace chess
         // ------------------------------------------------
         // 2. Restore captured piece
         // ------------------------------------------------
-        if (is_en_passant)
+        if (move.is_en_passant())
         {
             // Captured pawn was NOT on `to`
             const int offset = (color == WHITE) ? -8 : +8;
-            const Square ep_sq =
-                SQUARES[static_cast<int>(to) + offset];
+            const Square ep_sq = undo.old_en_passant.value();
 
-            place_piece(enemy, PAWN, ep_sq);
+            place_piece(enemy, PAWN, SQUARES[ep_sq + offset]);
         }
-        else if (undo.captured_piece)
+        else if (undo.captured_piece.has_value() && move.is_capture())
         {
+            assert(!move.is_en_passant() && "En passant captures should be handled in the previous block");
+            assert(piece_opt.has_value() && "Expected a piece on the destination square for a capture move during undo");
+
             const auto [cap_color, cap_type] =
                 undo.captured_piece.value();
 
@@ -772,7 +825,7 @@ namespace chess
         // ------------------------------------------------
         // 3. Undo castling rook move
         // ------------------------------------------------
-        if (move.flag() == MoveFlag::CASTLING)
+        if (move.is_castling())
         {
             const auto [rook_from, rook_to] =
                 castling_rook_squares(to);
@@ -792,6 +845,41 @@ namespace chess
 
         if (position.side_to_move == BLACK)
             --position.fullmove_number;
+
+        update_occupancy();
+    }
+
+    void Board::Impl::make_null_move() {
+        // Save state BEFORE mutating
+        const MoveUndo undo{
+            .move              = INVALID_MOVE,  // Marker for null move
+            .captured_piece    = std::nullopt,
+            .old_castle_rights = position.castle_rights,
+            .old_en_passant    = position.en_passant_square,
+            .old_halfmove_clock = position.halfmove_clock,
+            .old_hash          = position.zobrist_hash
+        };
+        undo_history.push_back(undo);
+
+        // Switch sides and clear en passant
+        position.en_passant_square = std::nullopt;
+        position.side_to_move = COLORS[position.side_to_move ^ 1];
+        position.halfmove_clock++;
+
+        // Simple approach: recompute hash
+        position.zobrist_hash = ZobristHasher::compute(position);
+
+        update_occupancy();
+    }
+
+    void Board::Impl::undo_null_move() {
+        const MoveUndo undo = undo_history.back();
+        undo_history.pop_back();
+
+        position.zobrist_hash      = undo.old_hash;
+        position.en_passant_square = undo.old_en_passant;
+        position.halfmove_clock    = undo.old_halfmove_clock;
+        position.side_to_move      = COLORS[position.side_to_move ^ 1];
 
         update_occupancy();
     }
@@ -1072,15 +1160,17 @@ namespace chess
     }
 
     bool Board::Impl::is_legal_move(const Move move) {
-        const Color moving_side = position.side_to_move;
+        const Color color = position.side_to_move;
 
-        apply_move(move);
+        make_move(move);
 
-        const bool illegal = is_king_under_attack(moving_side);
+        // After apply_move(), side_to_move has switched to the opponent
+        // We need to check if OUR king (the side that just moved) is in check
+        const bool check = is_in_check(color);
 
-        restore_from_history();
+        undo_move();
 
-        return !illegal;
+        return !check;
     }
 
     bool Board::Impl::is_in_check(const Color color) const {
@@ -1126,15 +1216,10 @@ namespace chess
         const Piece piece = moving_piece.value();
         const PieceType type = piece.type;
 
-        const bool is_capture =
-            move.flag() == MoveFlag::CAPTURE ||
-            move.flag() == MoveFlag::EN_PASSANT ||
-            move.flag() == MoveFlag::CAPTURE_PROMOTION;
-
         // --------------------------------------------------
         // Castling
         // --------------------------------------------------
-        if (move.flag() == MoveFlag::CASTLING) {
+        if (move.is_castling()) {
             if (to_file < from_file)
                 return "O-O-O";
             return "O-O";
@@ -1200,7 +1285,7 @@ namespace chess
                 }
             }
         }
-        else if (is_capture) {
+        else if (move.is_capture()) {
             // Pawn capture must include source file
             san += file_name(from_file);
         }
@@ -1208,7 +1293,7 @@ namespace chess
         // --------------------------------------------------
         // Capture marker
         // --------------------------------------------------
-        if (is_capture)
+        if (move.is_capture())
             san += "x";
 
         // --------------------------------------------------
@@ -1219,7 +1304,7 @@ namespace chess
         // --------------------------------------------------
         // Promotion
         // --------------------------------------------------
-        if (move.flag() == MoveFlag::PROMOTION || move.flag() == MoveFlag::CAPTURE_PROMOTION) {
+        if (move.is_promotion()) {
             san += "=";
             switch (move.promotion()) {
                 case QUEEN:  san += "Q"; break;
@@ -1233,14 +1318,14 @@ namespace chess
         // --------------------------------------------------
         // Check / Mate suffix
         // --------------------------------------------------
-        apply_move(move);
+        make_move(move);
 
         if (is_checkmate())
             san += "#";
         else if (is_in_check(position.side_to_move))
             san += "+";
 
-        restore_from_history();
+        undo_move();
 
         return san;
     }
@@ -1334,13 +1419,13 @@ namespace chess
     }
 
     void Board::make_move(const Move move) {
-        impl->apply_move(move);
+        impl->make_move(move);
     }
 
     void Board::undo_move() {
         if (impl->undo_history.empty())
             throw std::runtime_error("No moves to undo");
-        impl->restore_from_history();
+        impl->undo_move();
     }
 
     std::vector<Move> Board::move_history() const {

@@ -51,9 +51,9 @@ public:
     void set_tt_size(int mb) const;
     void clear_cache() const;
 
-    [[nodiscard]] SearchResult find_best_move(Board board, std::chrono::milliseconds time_limit) const;
-    [[nodiscard]] SearchResult find_best_move(Board board, Depth max_depth) const;
-    [[nodiscard]] SearchResult find_best_move(Board board, int max_depth, std::chrono::milliseconds time_limit) const;
+    [[nodiscard]] SearchResult find_best_move(const Board& board, std::chrono::milliseconds time_limit) const;
+    [[nodiscard]] SearchResult find_best_move(const Board& board, Depth max_depth) const;
+    [[nodiscard]] SearchResult find_best_move(const Board& board, int max_depth, std::chrono::milliseconds time_limit) const;
 
     [[nodiscard]] Score evaluate(const Board& board) const;
 
