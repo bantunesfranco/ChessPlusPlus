@@ -1,13 +1,12 @@
 #pragma once
 
 #include <cassert>
-
 #include "chess/types.hpp"
 
-namespace chess::internal {
-
-    static constexpr inline Bitboard BB_EMPTY = 0;
-    static constexpr inline Bitboard BB_ALL = 0xFFFFFFFFFFFFFFFF;
+namespace chess::internal
+{
+    static constexpr inline Bitboard BB_EMPTY = 0ULL;
+    static constexpr inline Bitboard BB_ALL = 0xFFFFFFFFFFFFFFFFULL;
 
     static constexpr inline Bitboard BB_A1 = 1ULL << A1;
     static constexpr inline Bitboard BB_B1 = 1ULL << B1;
@@ -74,198 +73,275 @@ namespace chess::internal {
     static constexpr inline Bitboard BB_G8 = 1ULL << G8;
     static constexpr inline Bitboard BB_H8 = 1ULL << H8;
 
-    static constexpr inline Bitboard BB_CORNERS = BB_A1 | BB_H1 | BB_A8 | BB_H8;
-    static constexpr inline Bitboard BB_CENTER = BB_D4 | BB_E4 | BB_D5 | BB_E5;
-
-    static constexpr inline Bitboard BB_LIGHT_SQUARES = 0x55AA55AA55AA55AA;
-    static constexpr inline Bitboard BB_DARK_SQUARES = 0xAA55AA55AA55AA55;
-
-    static constexpr inline Bitboard BB_FILE_A = 0x0101010101010101 << FILE_A;
-    static constexpr inline Bitboard BB_FILE_B = 0x0101010101010101 << FILE_B;
-    static constexpr inline Bitboard BB_FILE_C = 0x0101010101010101 << FILE_C;
-    static constexpr inline Bitboard BB_FILE_D = 0x0101010101010101 << FILE_D;
-    static constexpr inline Bitboard BB_FILE_E = 0x0101010101010101 << FILE_E;
-    static constexpr inline Bitboard BB_FILE_F = 0x0101010101010101 << FILE_F;
-    static constexpr inline Bitboard BB_FILE_G = 0x0101010101010101 << FILE_G;
-    static constexpr inline Bitboard BB_FILE_H = 0x0101010101010101 << FILE_H;
-
-    static constexpr inline std::array<Bitboard, 8> BB_FILES = {
-        BB_FILE_A, BB_FILE_B, BB_FILE_C, BB_FILE_D, BB_FILE_E, BB_FILE_F , BB_FILE_G, BB_FILE_H
+    static constexpr inline std::array BB_SQUARES = {
+        BB_A1, BB_B1, BB_C1, BB_D1, BB_E1, BB_F1, BB_G1, BB_H1,
+        BB_A2, BB_B2, BB_C2, BB_D2, BB_E2, BB_F2, BB_G2, BB_H2,
+        BB_A3, BB_B3, BB_C3, BB_D3, BB_E3, BB_F3, BB_G3, BB_H3,
+        BB_A4, BB_B4, BB_C4, BB_D4, BB_E4, BB_F4, BB_G4, BB_H4,
+        BB_A5, BB_B5, BB_C5, BB_D5, BB_E5, BB_F5, BB_G5, BB_H5,
+        BB_A6, BB_B6, BB_C6, BB_D6, BB_E6, BB_F6, BB_G6, BB_H6,
+        BB_A7, BB_B7, BB_C7, BB_D7, BB_E7, BB_F7, BB_G7, BB_H7,
+        BB_A8, BB_B8, BB_C8, BB_D8, BB_E8, BB_F8, BB_G8, BB_H8
     };
-    static constexpr inline Bitboard BB_RANK_1 = 0xff << (8 * RANK_1)
-    static constexpr inline Bitboard BB_RANK_2 = 0xff << (8 * RANK_2)
-    static constexpr inline Bitboard BB_RANK_3 = 0xff << (8 * RANK_3)
-    static constexpr inline Bitboard BB_RANK_4 = 0xff << (8 * RANK_4)
-    static constexpr inline Bitboard BB_RANK_5 = 0xff << (8 * RANK_5)
-    static constexpr inline Bitboard BB_RANK_6 = 0xff << (8 * RANK_6)
-    static constexpr inline Bitboard BB_RANK_7 = 0xff << (8 * RANK_7)
-    static constexpr inline Bitboard BB_RANK_8 = 0xff << (8 * RANK_8)
-    static constexpr inline Bitboard BB_RANKS: List[Bitboard] = [BB_RANK_1, BB_RANK_2, BB_RANK_3, BB_RANK_4, BB_RANK_5, BB_RANK_6,
-    static constexpr inline Bitboard BB_RANK_7, BB_RANK_8]
-    static constexpr inline Bitboard BB_BACKRANKS: Bitboard = BB_RANK_1 | BB_RANK_8
 
+    static constexpr inline Bitboard BB_CORNERS  = BB_A1 | BB_H1 | BB_A8 | BB_H8;
+    static constexpr inline Bitboard BB_CENTER   = BB_D4 | BB_E4 | BB_D5 | BB_E5;
 
+    static constexpr inline Bitboard BB_LIGHT_SQUARES = 0x55AA55AA55AA55AAULL;
+    static constexpr inline Bitboard BB_DARK_SQUARES  = 0xAA55AA55AA55AA55ULL;
 
+    static constexpr inline Bitboard BB_FILE_A = 0x0101010101010101ULL << FILE_A;
+    static constexpr inline Bitboard BB_FILE_B = 0x0101010101010101ULL << FILE_B;
+    static constexpr inline Bitboard BB_FILE_C = 0x0101010101010101ULL << FILE_C;
+    static constexpr inline Bitboard BB_FILE_D = 0x0101010101010101ULL << FILE_D;
+    static constexpr inline Bitboard BB_FILE_E = 0x0101010101010101ULL << FILE_E;
+    static constexpr inline Bitboard BB_FILE_F = 0x0101010101010101ULL << FILE_F;
+    static constexpr inline Bitboard BB_FILE_G = 0x0101010101010101ULL << FILE_G;
+    static constexpr inline Bitboard BB_FILE_H = 0x0101010101010101ULL << FILE_H;
 
-    /// Get bit at square
-    [[nodiscard]] inline bool get_bit(const Bitboard bb, Square sq) {
-        return (bb >> static_cast<int>(sq)) & 1ULL;
+    static constexpr inline std::array BB_FILES = {
+        BB_FILE_A, BB_FILE_B, BB_FILE_C, BB_FILE_D,
+        BB_FILE_E, BB_FILE_F, BB_FILE_G, BB_FILE_H
+    };
+
+    static constexpr inline Bitboard BB_RANK_1 = 0xFFULL << (8ULL * RANK_1);
+    static constexpr inline Bitboard BB_RANK_2 = 0xFFULL << (8ULL * RANK_2);
+    static constexpr inline Bitboard BB_RANK_3 = 0xFFULL << (8ULL * RANK_3);
+    static constexpr inline Bitboard BB_RANK_4 = 0xFFULL << (8ULL * RANK_4);
+    static constexpr inline Bitboard BB_RANK_5 = 0xFFULL << (8ULL * RANK_5);
+    static constexpr inline Bitboard BB_RANK_6 = 0xFFULL << (8ULL * RANK_6);
+    static constexpr inline Bitboard BB_RANK_7 = 0xFFULL << (8ULL * RANK_7);
+    static constexpr inline Bitboard BB_RANK_8 = 0xFFULL << (8ULL * RANK_8);
+
+    static constexpr inline std::array BB_RANKS = {
+        BB_RANK_1, BB_RANK_2, BB_RANK_3, BB_RANK_4,
+        BB_RANK_5, BB_RANK_6, BB_RANK_7, BB_RANK_8
+    };
+
+    static constexpr inline Bitboard BB_BACKRANKS = BB_RANK_1 | BB_RANK_8;
+
+    // -------------------------------------------------------------------------
+    // Bit operations
+    // -------------------------------------------------------------------------
+
+    [[nodiscard]] constexpr bool get_bit(const Bitboard bb, const Square sq) {
+        return (bb >> sq) & 1ULL;
     }
 
-    /// Toggle a bit at square
-    inline void toggle_bit(Bitboard& bb, Square sq) {
-        bb ^= (1ULL << static_cast<int>(sq));
+    constexpr void toggle_bit(Bitboard& bb, const Square sq) {
+        bb ^= (1ULL << sq);
     }
 
-    // Core bit operations
-    [[nodiscard]] inline Bitboard set_bit(const Bitboard bb, const Square sq) {
-        return bb | (1ULL << (int)sq);
+    [[nodiscard]] constexpr Bitboard set_bit(const Bitboard bb, const Square sq) {
+        return bb | (1ULL << sq);
     }
 
-    [[nodiscard]] inline Bitboard clear_bit(const Bitboard bb, const Square sq) {
-        return bb & ~(1ULL << (int)sq);
+    [[nodiscard]] constexpr Bitboard clear_bit(const Bitboard bb, const Square sq) {
+        return bb & ~(1ULL << sq);
     }
 
-    // Bit counting
     [[nodiscard]] inline int popcount(const Bitboard bb) {
         return __builtin_popcountll(bb);
     }
 
-    // Find least significant bit (LSB)
     [[nodiscard]] inline int lsb(const Bitboard bb) {
         assert(bb != 0);
-        return __builtin_ctzll(bb);  // Count trailing zeros
+        return __builtin_ctzll(bb);
     }
 
-    // Find most significant bit (MSB)
     [[nodiscard]] inline int msb(const Bitboard bb) {
         assert(bb != 0);
-        return 63 - __builtin_clzll(bb);  // Count leading zeros
+        return 63 - __builtin_clzll(bb);
     }
 
-    // Pop LSB and return its index
     [[nodiscard]] inline int pop_lsb(Bitboard& bb) {
         const int idx = lsb(bb);
-        bb &= bb - 1;  // Clear LSB
+        bb &= bb - 1;
         return idx;
     }
 
-    [[nodiscard]] inline Bitboard rook_attacks(Square sq, Bitboard occupancy) {
+    // -------------------------------------------------------------------------
+    // Flip / mirror utilities
+    // -------------------------------------------------------------------------
+
+    [[nodiscard]] inline Bitboard flip_vertical(Bitboard bb) {
+        bb = ((bb >>  8) & 0x00ff00ff00ff00ffULL) | ((bb & 0x00ff00ff00ff00ffULL) <<  8);
+        bb = ((bb >> 16) & 0x0000ffff0000ffffULL) | ((bb & 0x0000ffff0000ffffULL) << 16);
+        bb =  (bb >> 32)                          | ((bb & 0x00000000ffffffffULL) << 32);
+        return bb;
+    }
+
+    [[nodiscard]] inline Bitboard flip_horizontal(Bitboard bb) {
+        bb = ((bb >> 1) & 0x5555555555555555ULL) | ((bb & 0x5555555555555555ULL) << 1);
+        bb = ((bb >> 2) & 0x3333333333333333ULL) | ((bb & 0x3333333333333333ULL) << 2);
+        bb = ((bb >> 4) & 0x0f0f0f0f0f0f0f0fULL) | ((bb & 0x0f0f0f0f0f0f0f0fULL) << 4);
+        return bb;
+    }
+
+    [[nodiscard]] inline Bitboard flip_diagonal(Bitboard bb) {
+        Bitboard t = (bb ^ (bb << 28)) & 0x0f0f0f0f00000000ULL;
+        bb = bb ^ t ^ (t >> 28);
+        t  = (bb ^ (bb << 14)) & 0x3333000033330000ULL;
+        bb = bb ^ t ^ (t >> 14);
+        t  = (bb ^ (bb <<  7)) & 0x5500550055005500ULL;
+        bb = bb ^ t ^ (t >>  7);
+        return bb;
+    }
+
+    [[nodiscard]] inline Bitboard flip_anti_diagonal(Bitboard bb) {
+        Bitboard t = bb ^ (bb << 36);
+        bb = bb ^ ((t ^ (bb >> 36)) & 0xf0f0f0f00f0f0f0fULL);
+        t  = (bb ^ (bb << 18)) & 0xcccc0000cccc0000ULL;
+        bb = bb ^ t ^ (t >> 18);
+        t  = (bb ^ (bb <<  9)) & 0xaa00aa00aa00aa00ULL;
+        bb = bb ^ t ^ (t >>  9);
+        return bb;
+    }
+
+    // -------------------------------------------------------------------------
+    // Sliding piece attacks (classical fill)
+    // -------------------------------------------------------------------------
+
+    [[nodiscard]] inline Bitboard rook_attacks(const Square sq, const Bitboard occupancy) {
         Bitboard attacks = 0;
+        const int file = sq & 7, rank = sq >> 3;
 
-        const int s = static_cast<int>(sq);
-        const int file = s & 7;
-        const int rank = s >> 3;
-
-        // North
         for (int r = rank + 1; r < 8; ++r) {
             const int t = file + (r << 3);
             attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
-        // South
         for (int r = rank - 1; r >= 0; --r) {
             const int t = file + (r << 3);
             attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
-        // East
         for (int f = file + 1; f < 8; ++f) {
             const int t = f + (rank << 3);
             attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
-        // West
         for (int f = file - 1; f >= 0; --f) {
             const int t = f + (rank << 3);
             attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
         return attacks;
     }
 
-    [[nodiscard]] inline Bitboard bishop_attacks(Square sq, Bitboard occupancy) {
+    [[nodiscard]] inline Bitboard bishop_attacks(const Square sq, const Bitboard occupancy) {
         Bitboard attacks = 0;
+        const int file = sq & 7, rank = sq >> 3;
 
-        const int s = static_cast<int>(sq);
-        const int file = s & 7;
-        const int rank = s >> 3;
-
-        // NE
-        for (int f = file + 1, r = rank + 1; f < 8 && r < 8; ++f, ++r) {
-            const int t = f + (r << 3);
-            attacks |= 1ULL << t;
+        for (int f = file+1, r = rank+1; f < 8 && r < 8; ++f, ++r) {
+            const int t = f + (r << 3); attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
-        // NW
-        for (int f = file - 1, r = rank + 1; f >= 0 && r < 8; --f, ++r) {
-            const int t = f + (r << 3);
-            attacks |= 1ULL << t;
+        for (int f = file-1, r = rank+1; f >= 0 && r < 8; --f, ++r) {
+            const int t = f + (r << 3); attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
-        // SE
-        for (int f = file + 1, r = rank - 1; f < 8 && r >= 0; ++f, --r) {
-            const int t = f + (r << 3);
-            attacks |= 1ULL << t;
+        for (int f = file+1, r = rank-1; f < 8 && r >= 0; ++f, --r) {
+            const int t = f + (r << 3); attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
-        // SW
-        for (int f = file - 1, r = rank - 1; f >= 0 && r >= 0; --f, --r) {
-            const int t = f + (r << 3);
-            attacks |= 1ULL << t;
+        for (int f = file-1, r = rank-1; f >= 0 && r >= 0; --f, --r) {
+            const int t = f + (r << 3); attacks |= 1ULL << t;
             if (occupancy & (1ULL << t)) break;
         }
-
         return attacks;
     }
 
-    /// Generate queen attacks (combination of rook and bishop)
     [[nodiscard]] inline Bitboard queen_attacks(const Square sq, const Bitboard occupancy) {
         return rook_attacks(sq, occupancy) | bishop_attacks(sq, occupancy);
     }
 
-    inline Bitboard pawn_attacks_to_square_white(Square sq) {
+    // -------------------------------------------------------------------------
+    // Pawn attack helpers (for attack detection, not move generation)
+    //
+    // pawn_attacks_to_square_white(sq):
+    //   Returns the set of squares from which a WHITE pawn could capture ONTO sq.
+    //   A white pawn on X attacks X+7 (NW) and X+9 (NE), so the origins that
+    //   attack sq are sq-7 (guard H-file) and sq-9 (guard A-file).
+    //
+    // pawn_attacks_to_square_black(sq):
+    //   Returns the set of squares from which a BLACK pawn could capture ONTO sq.
+    //   A black pawn on X attacks X-7 (SE) and X-9 (SW), so the origins that
+    //   attack sq are sq+7 (guard A-file) and sq+9 (guard H-file).
+    // -------------------------------------------------------------------------
+
+    [[nodiscard]] inline Bitboard pawn_attacks_to_square_white(const Square sq) {
+        const Bitboard sq_bb = 1ULL << static_cast<int>(sq);
         Bitboard attacks = 0ULL;
-        Bitboard sq_bb = 1ULL << static_cast<int>(sq);
-
-        // Capture from left (from white's perspective)
-        if ((sq_bb & FILE_H) == 0) // not on H file
-            attacks |= sq_bb >> 7;
-
-        // Capture from right
-        if ((sq_bb & FILE_A) == 0) // not on A file
-            attacks |= sq_bb >> 9;
-
+        // sq-7: origin is one rank below, one file to the RIGHT → wraps on H-file
+        if ((sq_bb & BB_FILE_H) == 0) attacks |= sq_bb >> 7;
+        // sq-9: origin is one rank below, one file to the LEFT  → wraps on A-file
+        if ((sq_bb & BB_FILE_A) == 0) attacks |= sq_bb >> 9;
         return attacks;
     }
 
-    inline Bitboard pawn_attacks_to_square_black(Square sq) {
+    [[nodiscard]] inline Bitboard pawn_attacks_to_square_black(const Square sq) {
+        const Bitboard sq_bb = 1ULL << static_cast<int>(sq);
         Bitboard attacks = 0ULL;
-        Bitboard sq_bb = 1ULL << static_cast<int>(sq);
-
-        // Capture from left (from black's perspective)
-        if ((sq_bb & FILE_H) == 0) // not on H file
-            attacks |= sq_bb << 9;
-
-        // Capture from right
-        if ((sq_bb & FILE_A) == 0) // not on A file
-            attacks |= sq_bb << 7;
-
+        // sq+9: origin is one rank above, one file to the RIGHT → wraps on H-file
+        if ((sq_bb & BB_FILE_H) == 0) attacks |= sq_bb << 9;
+        // sq+7: origin is one rank above, one file to the LEFT  → wraps on A-file
+        if ((sq_bb & BB_FILE_A) == 0) attacks |= sq_bb << 7;
         return attacks;
     }
 
-    // // Pre-computed attack masks (non-sliding pieces)
-    inline Bitboard KNIGHT_ATTACKS[64] = {};
-    inline Bitboard KING_ATTACKS[64] = {};
-    inline Bitboard PAWN_ATTACKS[2][64] = {};  // [color][square]
+    // -------------------------------------------------------------------------
+    // Pre-computed attack tables
+    // -------------------------------------------------------------------------
 
-    void init_attacks();
+    static constexpr std::array<Bitboard, 64> KNIGHT_ATTACKS = []() {
+        std::array<Bitboard, 64> table{};
+        constexpr int offsets[8][2] = {
+            {2,1},{2,-1},{-2,1},{-2,-1},{1,2},{1,-2},{-1,2},{-1,-2}
+        };
+        for (const auto sq : SQUARES) {
+            const int f = sq & 7, r = sq >> 3;
+            for (const auto& [df, dr] : offsets) {
+                const int tf = f + df, tr = r + dr;
+                if (tf >= 0 && tf < 8 && tr >= 0 && tr < 8)
+                    table[sq] |= 1ULL << (tf + tr * 8);
+            }
+        }
+        return table;
+    }();
+
+    static constexpr std::array<Bitboard, 64> KING_ATTACKS = []() {
+        std::array<Bitboard, 64> table{};
+        for (const auto sq : SQUARES) {
+            const int f = sq & 7, r = sq >> 3;
+            for (int df = -1; df <= 1; ++df)
+                for (int dr = -1; dr <= 1; ++dr) {
+                    if (df == 0 && dr == 0) continue;
+                    const int tf = f + df, tr = r + dr;
+                    if (tf >= 0 && tf < 8 && tr >= 0 && tr < 8)
+                        table[sq] |= 1ULL << (tf + tr * 8);
+                }
+        }
+        return table;
+    }();
+
+    // PAWN_ATTACKS[color][sq] = squares attacked BY a pawn of `color` standing ON `sq`
+    static constexpr std::array<std::array<Bitboard, 64>, 2> PAWN_ATTACKS = []() {
+        std::array<std::array<Bitboard, 64>, 2> table{};
+        for (const auto sq : SQUARES) {
+            const int f = sq & 7, r = sq >> 3;
+            // White attacks upward
+            if (r < 7) {
+                if (f > 0) table[WHITE][sq] |= 1ULL << (sq + 7);  // NW
+                if (f < 7) table[WHITE][sq] |= 1ULL << (sq + 9);  // NE
+            }
+            // Black attacks downward
+            if (r > 0) {
+                if (f > 0) table[BLACK][sq] |= 1ULL << (sq - 9);  // SW
+                if (f < 7) table[BLACK][sq] |= 1ULL << (sq - 7);  // SE
+            }
+        }
+        return table;
+    }();
 
 }  // namespace chess::internal

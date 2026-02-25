@@ -11,7 +11,7 @@ using namespace chess;
 // Test Utilities
 // ============================================================================
 
-void test_assert(bool condition, const std::string& test_name) {
+void test_assert(const bool condition, const std::string& test_name) {
     if (!condition) {
         std::cerr << "❌ FAILED: " << test_name << std::endl;
         throw std::runtime_error("Test failed: " + test_name);
@@ -29,14 +29,14 @@ void test_initialization() {
     Board board;
     board.reset();
     
-    test_assert(board.side_to_move() == Color::WHITE, "Starting position is white to move");
+    test_assert(board.side_to_move() == WHITE, "Starting position is white to move");
     test_assert(board.fullmove_number() == 1, "Starting fullmove number is 1");
     test_assert(board.halfmove_clock() == 0, "Starting halfmove clock is 0");
-    test_assert(board.can_castle_kingside(Color::WHITE), "White can castle kingside");
-    test_assert(board.can_castle_queenside(Color::WHITE), "White can castle queenside");
-    test_assert(board.can_castle_kingside(Color::BLACK), "Black can castle kingside");
-    test_assert(board.can_castle_queenside(Color::BLACK), "Black can castle queenside");
-    test_assert(board.en_passant_square() == Square::INVALID, "No en passant in starting position");
+    test_assert(board.can_castle_kingside(WHITE), "White can castle kingside");
+    test_assert(board.can_castle_queenside(WHITE), "White can castle queenside");
+    test_assert(board.can_castle_kingside(BLACK), "Black can castle kingside");
+    test_assert(board.can_castle_queenside(BLACK), "Black can castle queenside");
+    test_assert(board.en_passant_square() == std::nullopt, "No en passant in starting position");
 }
 
 // ============================================================================
@@ -50,21 +50,21 @@ void test_board_queries() {
     board.reset();
     
     // Check piece at starting positions
-    test_assert(board.piece_at(Square::E1) == Piece::WHITE_KING, "White king on E1");
-    test_assert(board.piece_at(Square::E8) == Piece::BLACK_KING, "Black king on E8");
-    test_assert(board.piece_at(Square::A1) == Piece::WHITE_ROOK, "White rook on A1");
-    test_assert(board.piece_at(Square::H1) == Piece::WHITE_ROOK, "White rook on H1");
-    test_assert(board.piece_at(Square::D1) == Piece::WHITE_QUEEN, "White queen on D1");
-    test_assert(board.piece_at(Square::D8) == Piece::BLACK_QUEEN, "Black queen on D8");
+    test_assert(board.piece_at(E1) == WHITE_KING, "White king on E1");
+    test_assert(board.piece_at(E8) == BLACK_KING, "Black king on E8");
+    test_assert(board.piece_at(A1) == WHITE_ROOK, "White rook on A1");
+    test_assert(board.piece_at(H1) == WHITE_ROOK, "White rook on H1");
+    test_assert(board.piece_at(D1) == WHITE_QUEEN, "White queen on D1");
+    test_assert(board.piece_at(D8) == BLACK_QUEEN, "Black queen on D8");
     
     // Check piece counts
-    auto white_pawns = board.pieces_of_type(Color::WHITE, PieceType::PAWN);
+    auto white_pawns = board.pieces_of_type(WHITE, PieceType::PAWN);
     test_assert(white_pawns.size() == 8, "White has 8 pawns");
     
-    auto black_knights = board.pieces_of_type(Color::BLACK, PieceType::KNIGHT);
+    auto black_knights = board.pieces_of_type(BLACK, PieceType::KNIGHT);
     test_assert(black_knights.size() == 2, "Black has 2 knights");
     
-    auto white_pieces = board.pieces_of_color(Color::WHITE);
+    auto white_pieces = board.pieces_of_color(WHITE);
     test_assert(white_pieces.size() == 16, "White has 16 pieces");
 }
 
@@ -84,9 +84,9 @@ void test_fen() {
     
     // Test loading FEN
     board.load_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
-    test_assert(board.side_to_move() == Color::BLACK, "FEN: Black to move");
-    test_assert(board.en_passant_square() == Square::E3, "FEN: En passant square E3");
-    test_assert(board.piece_at(Square::E4) == Piece::WHITE_PAWN, "FEN: White pawn on E4");
+    test_assert(board.side_to_move() == BLACK, "FEN: Black to move");
+    test_assert(board.en_passant_square() == E3, "FEN: En passant square E3");
+    test_assert(board.piece_at(E4) == WHITE_PAWN, "FEN: White pawn on E4");
 }
 
 // ============================================================================
@@ -107,9 +107,9 @@ void test_move_generation() {
     test_assert(moves.size() == 20, "Starting position has 20 legal moves");
     
     // Make a move
-    Move e4(Square::E2, Square::E4, MoveFlag::NORMAL);
+    Move e4(E2, E4, MoveFlag::NORMAL);
     board.make_move(e4);
-    test_assert(board.side_to_move() == Color::BLACK, "After white move, black to move");
+    test_assert(board.side_to_move() == BLACK, "After white move, black to move");
     
     // Black should also have 20 legal moves
     moves.clear();
@@ -130,18 +130,18 @@ void test_make_undo() {
     std::string initial_fen = board.to_fen();
     
     // Make move
-    Move e4(Square::E2, Square::E4, MoveFlag::NORMAL);
+    Move e4(E2, E4, MoveFlag::NORMAL);
     board.make_move(e4);
-    test_assert(board.side_to_move() == Color::BLACK, "After move, side changes");
-    test_assert(board.piece_at(Square::E4) == Piece::WHITE_PAWN, "Pawn moved to E4");
-    test_assert(board.piece_at(Square::E2) == Piece::NONE, "E2 is empty");
+    test_assert(board.side_to_move() == BLACK, "After move, side changes");
+    test_assert(board.piece_at(E4) == WHITE_PAWN, "Pawn moved to E4");
+    test_assert(board.piece_at(E2) == std::nullopt, "E2 is empty");
     
     // Undo move
     board.undo_move();
     test_assert(board.to_fen() == initial_fen, "After undo, position restored");
-    test_assert(board.side_to_move() == Color::WHITE, "After undo, white to move");
-    test_assert(board.piece_at(Square::E2) == Piece::WHITE_PAWN, "Pawn back on E2");
-    test_assert(board.piece_at(Square::E4) == Piece::NONE, "E4 is empty");
+    test_assert(board.side_to_move() == WHITE, "After undo, white to move");
+    test_assert(board.piece_at(E2) == WHITE_PAWN, "Pawn back on E2");
+    test_assert(board.piece_at(E4) == std::nullopt, "E4 is empty");
 }
 
 // ============================================================================
@@ -156,21 +156,21 @@ void test_captures() {
     board.load_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
     
     // Black plays e5
-    Move e5(Square::E7, Square::E5, MoveFlag::NORMAL);
+    Move e5(E7, E5, MoveFlag::NORMAL);
     board.make_move(e5);
     
     // White captures: e4xe5
-    Move capture(Square::E4, Square::E5, MoveFlag::CAPTURE);
+    Move capture(E4, E5, MoveFlag::CAPTURE);
     board.make_move(capture);
     
-    test_assert(board.piece_at(Square::E5) == Piece::WHITE_PAWN, "White pawn on E5 after capture");
-    test_assert(board.piece_at(Square::E4) == Piece::NONE, "E4 empty after capture");
+    test_assert(board.piece_at(E5) == WHITE_PAWN, "White pawn on E5 after capture");
+    test_assert(board.piece_at(E4) == std::nullopt, "E4 empty after capture");
     test_assert(board.halfmove_clock() == 0, "Halfmove clock reset on capture");
     
     // Undo capture
     board.undo_move();
-    test_assert(board.piece_at(Square::E4) == Piece::WHITE_PAWN, "Pawn back on E4");
-    test_assert(board.piece_at(Square::E5) == Piece::BLACK_PAWN, "Black pawn restored");
+    test_assert(board.piece_at(E4) == WHITE_PAWN, "Pawn back on E4");
+    test_assert(board.piece_at(E5) == BLACK_PAWN, "Black pawn restored");
 }
 
 // ============================================================================
@@ -191,7 +191,7 @@ void test_castling() {
     // Find castling move
     bool found_castle = false;
     for (auto& move : moves) {
-        if (move.is_castling() && move.to() == Square::G1) {
+        if (move.is_castling() && move.to() == G1) {
             found_castle = true;
             break;
         }
@@ -199,20 +199,20 @@ void test_castling() {
     test_assert(found_castle, "Castling move generated");
     
     // Execute castling
-    Move castle(Square::E1, Square::G1, MoveFlag::CASTLING);
+    Move castle(E1, G1, MoveFlag::CASTLING);
     board.make_move(castle);
     
-    test_assert(board.piece_at(Square::G1) == Piece::WHITE_KING, "King on G1 after castling");
-    test_assert(board.piece_at(Square::F1) == Piece::WHITE_ROOK, "Rook on F1 after castling");
-    test_assert(board.piece_at(Square::E1) == Piece::NONE, "E1 empty after castling");
-    test_assert(board.piece_at(Square::H1) == Piece::NONE, "H1 empty after castling");
-    test_assert(!board.can_castle_kingside(Color::WHITE), "Can't castle again after castling");
+    test_assert(board.piece_at(G1) == WHITE_KING, "King on G1 after castling");
+    test_assert(board.piece_at(F1) == WHITE_ROOK, "Rook on F1 after castling");
+    test_assert(board.piece_at(E1) == std::nullopt, "E1 empty after castling");
+    test_assert(board.piece_at(H1) == std::nullopt, "H1 empty after castling");
+    test_assert(!board.can_castle_kingside(WHITE), "Can't castle again after castling");
     
     // Undo castling
     board.undo_move();
-    test_assert(board.piece_at(Square::E1) == Piece::WHITE_KING, "King back on E1");
-    test_assert(board.piece_at(Square::H1) == Piece::WHITE_ROOK, "Rook back on H1");
-    test_assert(board.can_castle_kingside(Color::WHITE), "Can castle again after undo");
+    test_assert(board.piece_at(E1) == WHITE_KING, "King back on E1");
+    test_assert(board.piece_at(H1) == WHITE_ROOK, "Rook back on H1");
+    test_assert(board.can_castle_kingside(WHITE), "Can castle again after undo");
 }
 
 // ============================================================================
@@ -240,16 +240,16 @@ void test_promotion() {
     test_assert(promotion_count == 4, "Four promotion moves generated");
     
     // Execute promotion to Queen
-    Move promotion(Square::E7, Square::E8, MoveFlag::PROMOTION, PieceType::QUEEN);
+    Move promotion(E7, E8, MoveFlag::PROMOTION, PieceType::QUEEN);
     board.make_move(promotion);
     
-    test_assert(board.piece_at(Square::E8) == Piece::WHITE_QUEEN, "Pawn promoted to queen");
-    test_assert(board.piece_at(Square::E7) == Piece::NONE, "E7 empty after promotion");
+    test_assert(board.piece_at(E8) == WHITE_QUEEN, "Pawn promoted to queen");
+    test_assert(board.piece_at(E7) == std::nullopt, "E7 empty after promotion");
     
     // Undo promotion
     board.undo_move();
-    test_assert(board.piece_at(Square::E7) == Piece::WHITE_PAWN, "Pawn restored after undo");
-    test_assert(board.piece_at(Square::E8) == Piece::NONE, "E8 empty after undo");
+    test_assert(board.piece_at(E7) == WHITE_PAWN, "Pawn restored after undo");
+    test_assert(board.piece_at(E8) == std::nullopt, "E8 empty after undo");
 }
 
 // ============================================================================
@@ -358,7 +358,7 @@ void test_50_move_rule() {
     test_assert(!board.is_50_move_draw(), "Not a draw at 99 halfmoves");
     
     // Make a non-pawn, non-capture move
-    Move knight(Square::B2, Square::C4, MoveFlag::NORMAL);
+    Move knight(B2, C4, MoveFlag::NORMAL);
     board.make_move(knight);
     
     test_assert(board.halfmove_clock() == 100, "Halfmove clock at 100");
@@ -375,34 +375,34 @@ void test_en_passant() {
     Board board;
     // Position with en passant available
     board.load_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
-    test_assert(board.en_passant_square() == Square::E3, "En passant square set");
+    test_assert(board.en_passant_square() == E3, "En passant square set");
     
     // Black plays d5 (another 2-square pawn move)
     // En passant square should now be for the black pawn
-    Move d5(Square::D7, Square::D5, MoveFlag::NORMAL);
+    Move d5(D7, D5, MoveFlag::NORMAL);
     board.make_move(d5);
-    test_assert(board.piece_at(Square::D7) == Piece::NONE, "D7 empty after move");
-    test_assert(board.piece_at(Square::D5) == Piece::BLACK_PAWN, "Black pawn on D5");
-    test_assert(board.en_passant_square() == Square::D6, "En passant updated to D6");
+    test_assert(board.piece_at(D7) == std::nullopt, "D7 empty after move");
+    test_assert(board.piece_at(D5) == BLACK_PAWN, "Black pawn on D5");
+    test_assert(board.en_passant_square() == D6, "En passant updated to D6");
 
     // White captures en passant: e4xd5
-    Move e4d5(Square::E4, Square::D5, MoveFlag::CAPTURE);
+    Move e4d5(E4, D5, MoveFlag::CAPTURE);
     board.make_move(e4d5);
-    test_assert(board.piece_at(Square::E4) == Piece::NONE, "E4 empty after capture");
-    test_assert(board.piece_at(Square::D5) == Piece::WHITE_PAWN, "White pawn on D5 after capture");
+    test_assert(board.piece_at(E4) == std::nullopt, "E4 empty after capture");
+    test_assert(board.piece_at(D5) == WHITE_PAWN, "White pawn on D5 after capture");
 
     // Push another pawn move to set up en passant for white
-    Move c5 (Square::C7, Square::C5, MoveFlag::NORMAL);
+    Move c5 (C7, C5, MoveFlag::NORMAL);
     board.make_move(c5);
-    test_assert(board.piece_at(Square::C7) == Piece::NONE, "C7 empty after move");
-    test_assert(board.piece_at(Square::C5) == Piece::BLACK_PAWN, "Black pawn on C5");
-    test_assert(board.en_passant_square() == Square::C6, "En passant updated to C6");
+    test_assert(board.piece_at(C7) == std::nullopt, "C7 empty after move");
+    test_assert(board.piece_at(C5) == BLACK_PAWN, "Black pawn on C5");
+    test_assert(board.en_passant_square() == C6, "En passant updated to C6");
 
     // White captures en passant: d5xc6
-    Move d5c6_ep(Square::D5, Square::C6, MoveFlag::EN_PASSANT);
+    Move d5c6_ep(D5, C6, MoveFlag::EN_PASSANT);
     board.make_move(d5c6_ep);
-    test_assert(board.piece_at(Square::C5) == Piece::NONE, "C5 empty after en passant capture");
-    test_assert(board.piece_at(Square::C6) == Piece::WHITE_PAWN, "Pawn captured en passant on C6");
+    test_assert(board.piece_at(C5) == std::nullopt, "C5 empty after en passant capture");
+    test_assert(board.piece_at(C6) == WHITE_PAWN, "Pawn captured en passant on C6");
 }
 
 // ============================================================================
@@ -415,20 +415,20 @@ void test_move_history() {
     Board board;
     board.reset();
     
-    test_assert(board.move_history().size() == 0, "No moves initially");
+    test_assert(board.move_history().empty(), "No moves initially");
     
     // Make some moves
-    Move e4(Square::E2, Square::E4, MoveFlag::NORMAL);
+    Move e4(E2, E4, MoveFlag::NORMAL);
     board.make_move(e4);
     test_assert(board.move_history().size() == 1, "One move in history");
     
-    Move e5(Square::E7, Square::E5, MoveFlag::NORMAL);
+    Move e5(E7, E5, MoveFlag::NORMAL);
     board.make_move(e5);
     test_assert(board.move_history().size() == 2, "Two moves in history");
     
     auto history = board.move_history();
-    test_assert(history[0].from() == Square::E2 && history[0].to() == Square::E4, "First move correct");
-    test_assert(history[1].from() == Square::E7 && history[1].to() == Square::E5, "Second move correct");
+    test_assert(history[0].from() == E2 && history[0].to() == E4, "First move correct");
+    test_assert(history[1].from() == E7 && history[1].to() == E5, "Second move correct");
 }
 
 // ============================================================================
@@ -444,7 +444,7 @@ void test_zobrist_hash() {
     
     test_assert(board1.zobrist_hash() == board2.zobrist_hash(), "Same positions have same hash");
     
-    Move e4(Square::E2, Square::E4, MoveFlag::NORMAL);
+    Move e4(E2, E4, MoveFlag::NORMAL);
     board1.make_move(e4);
     
     test_assert(board1.zobrist_hash() != board2.zobrist_hash(), "Different positions have different hash");

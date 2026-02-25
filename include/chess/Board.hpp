@@ -33,7 +33,7 @@ public:
     // === Board Queries ===
 
     /// Get piece at square
-    [[nodiscard]] Piece piece_at(Square sq) const;
+    [[nodiscard]] std::optional<Piece> piece_at(Square sq) const;
 
     /// Get all pieces of type for color
     [[nodiscard]] std::vector<Square> pieces_of_type(Color color, PieceType type) const;
@@ -51,7 +51,7 @@ public:
     [[nodiscard]] bool can_castle_queenside(Color color) const;
 
     /// Get en passant target square (or INVALID if none)
-    [[nodiscard]] Square en_passant_square() const;
+    [[nodiscard]] std::optional<Square> en_passant_square() const;
 
     /// Get halfmove clock (for 50-move rule)
     [[nodiscard]] int halfmove_clock() const;
@@ -63,11 +63,12 @@ public:
 
     /// Generate all legal moves
     /// @param moves MoveList to fill with legal moves
-    void generate_moves(MoveList& moves) const;
+    /// @param clear
+    void generate_moves(MoveList& moves, bool clear = true) const;
 
     /// Generate only capture moves
-    void generate_captures(MoveList& moves) const;
-    void generate_checks(MoveList& moves) const;
+    void generate_captures(MoveList& moves, bool clear = true) const;
+    void generate_checks(MoveList& moves, bool clear = true) const;
 
     /// Check if a move is legal
     [[nodiscard]] bool is_legal_move(Move move) const;

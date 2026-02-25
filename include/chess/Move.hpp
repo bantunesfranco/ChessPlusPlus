@@ -15,8 +15,7 @@ namespace chess {
     public:
         Move() = default;
 
-        Move(Square from, Square to, MoveFlag flag = MoveFlag::NORMAL,
-             PieceType promotion = PieceType::NONE) {
+        Move(const Square from, const Square to, MoveFlag flag = MoveFlag::NORMAL, const PieceType promotion = NONE) {
             data = (static_cast<int>(from)) |
                    (static_cast<int>(to) << 6) |
                    (static_cast<int>(flag) << 12) |
@@ -32,24 +31,23 @@ namespace chess {
         [[nodiscard]] bool is_valid() const { return from() != to(); }
 
         // Query methods
-        [[nodiscard]] bool is_capture() const { return flag() == MoveFlag::CAPTURE; }
-        [[nodiscard]] bool is_promotion() const { return flag() == MoveFlag::PROMOTION; }
+        [[nodiscard]] bool is_capture() const { return flag() == MoveFlag::CAPTURE || flag() == MoveFlag::CAPTURE_PROMOTION || flag() == MoveFlag::EN_PASSANT; }
+        [[nodiscard]] bool is_promotion() const { return flag() == MoveFlag::PROMOTION || flag() == MoveFlag::CAPTURE_PROMOTION; }
         [[nodiscard]] bool is_castling() const { return flag() == MoveFlag::CASTLING; }
         [[nodiscard]] bool is_en_passant() const { return flag() == MoveFlag::EN_PASSANT; }
 
         // Comparison
-        bool operator==(const Move& other) const { return data == other.data; }
-        bool operator!=(const Move& other) const { return data != other.data; }
+        [[nodiscard]] bool operator==(const Move& other) const { return data == other.data; }
+        [[nodiscard]] bool operator!=(const Move& other) const { return data != other.data; }
 
         // Conversion to/from algebraic notation
         [[nodiscard]] std::string to_uci() const;
-        static Move from_uci(const std::string& uci_str);
+        [[nodiscard]] static Move from_uci(const std::string& uci_str);
 
         [[nodiscard]] uint32_t raw() const { return data; }
-
     };
 
-     static auto INVALID_MOVE = Move(Square::INVALID, Square::INVALID, MoveFlag::NORMAL, PieceType::NONE);
+     static auto INVALID_MOVE = Move(A1, A1, MoveFlag::NORMAL, NONE);
 
     // Move list for generator
     class MoveList {
@@ -79,9 +77,9 @@ namespace chess {
 
     struct MoveUndo {
         Move move;
-        Piece captured_piece;
+        std::optional<Piece> captured_piece;
         uint8_t old_castle_rights;
-        Square old_en_passant;
+        std::optional<Square> old_en_passant;
         uint16_t old_halfmove_clock;
         Hash old_hash;
     };
@@ -89,8 +87,8 @@ namespace chess {
 
 inline std::ostream& operator<<(std::ostream& os, const chess::Move& m)
 {
-    os << square_to_string(m.from())
+    os << square_name(m.from())
         << std::string(m.is_capture() ? "x" : "")
-        << square_to_string(m.to());
+        << square_name(m.to());
     return os;
 }

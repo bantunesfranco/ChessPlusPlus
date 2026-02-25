@@ -1,21 +1,9 @@
 #include "chess/Eval.hpp"
 
-#include <bits/regex_constants.h>
-
 #include "chess/PieceSquareTables.hpp"
 
 namespace chess
 {
-    PieceType get_piece_type(const Piece p)
-    {
-        return (PieceType)((int)p % 6);
-    }
-
-    Color get_piece_color(const Piece p)
-    {
-        return (Color)((int)p / 6);
-    }
-
     class Evaluator::Impl
     {
         private:
@@ -32,46 +20,36 @@ namespace chess
     };
 
     Score Evaluator::Impl::evaluate(const Board& board) {
-        Score score = 0;
-        const double phase = get_game_phase(board);
-
         if (board.is_checkmate()) // If white is to move and in checkmate, black won
-            return (board.side_to_move() == Color::WHITE) ? -CHECKMATE : CHECKMATE;
+            return (board.side_to_move() == WHITE) ? -CHECKMATE : CHECKMATE;
 
         if (board.is_draw())
             return 0;
 
+        Score score = 0;
+        const double phase = get_game_phase(board);
+
         // Evaluate material and position
-        for (const Color color : {Color::WHITE, Color::BLACK}) {
-            const int sign = (color == Color::WHITE) ? 1 : -1;
+        for (const Color color : COLORS) {
+            const int sign = (color == WHITE) ? 1 : -1;
 
-            for (int pt_idx = 0; pt_idx < 6; ++pt_idx) {
-                const auto pt = static_cast<PieceType>(pt_idx);
-                auto pieces = board.pieces_of_type(color, pt);
-                for (const Square sq : pieces) {
-                    // Material value
-                    const Score material = PIECE_VALUES[(int)pt];
-
-                    // PST value (phase-interpolated)
-                    const int value = pst.get_value(pt, sq, color, phase);
-
-                    score += (sign * (material + value));
+            for (const PieceType pt : PIECE_TYPES) {
+                const auto piece_squares = board.pieces_of_type(color, pt);
+                for (const Square sq : piece_squares) {
+                    score += (sign * (PIECE_VALUES[pt] + pst.get_value(pt, sq, color, phase)));
                 }
             }
         }
 
-        return score;
+        return score;//(board.side_to_move() == WHITE) ? score : -score;
     }
 
     Score Evaluator::Impl::get_material(const Board& board, const Color color)
     {
         Score material = 0;
-        // const double phase = get_game_phase(board);
         for (const auto sq : board.pieces_of_color(color)) {
-            const Piece p = board.piece_at(sq);
-            const PieceType pt = get_piece_type(p);
-
-            material += PIECE_VALUES[(int)pt];
+            const auto piece = board.piece_at(sq);
+            material += PIECE_VALUES[piece->type];
         }
         return material;
     }
@@ -80,17 +58,15 @@ namespace chess
     {
         int pieces = 0;
 
-        for (const Color color : {Color::WHITE, Color::BLACK}) {
-            pieces += board.pieces_of_type(color, PieceType::KNIGHT).size();
-            pieces += board.pieces_of_type(color, PieceType::BISHOP).size();
-            pieces += board.pieces_of_type(color, PieceType::ROOK).size() * 2;
-            pieces += board.pieces_of_type(color, PieceType::QUEEN).size() * 4;
+        for (const Color color : COLORS) {
+            pieces += board.pieces_of_type(color, KNIGHT).size();
+            pieces += board.pieces_of_type(color, BISHOP).size();
+            pieces += board.pieces_of_type(color, ROOK).size() * 2;
+            pieces += board.pieces_of_type(color, QUEEN).size() * 4;
         }
 
-        pieces = std::min(pieces, 24);
-        return static_cast<double>(pieces * 256) / 24.0;
+        return static_cast<double>(std::min(pieces, 24) * 256) / 24.0;
     }
-
 
     Evaluator::Evaluator() : impl(std::make_unique<Impl>()) {}
 
@@ -103,14 +79,6 @@ namespace chess
         return impl->evaluate(board);
     }
 
-    // Score Evaluator::evaluate_white(const Board& board) const
-    // {
-    //     Score eval = impl->evaluate(board);
-    //     if (board.side_to_move() == Color::WHITE)
-    //         eval = -eval;
-    //     return eval;
-    // }
-
     Score Evaluator::material_count(const Board& board) const
     {
         return impl->get_material(board, board.side_to_move());
@@ -119,8 +87,8 @@ namespace chess
     Score Evaluator::total_material_count(const Board& board) const
     {
         const Color player = board.side_to_move();
-        const Color opponent = player == Color::WHITE ? Color::BLACK : Color::WHITE;
-        if (player == Color::WHITE)
+        const Color opponent = COLORS[player ^ 1];
+        if (player == WHITE)
             return impl->get_material(board, player) - impl->get_material(board, opponent);
         return impl->get_material(board, opponent) - impl->get_material(board, player);
     }

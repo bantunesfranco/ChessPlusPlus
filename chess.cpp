@@ -103,6 +103,7 @@ void test_moves()
     {
         auto& pos = positions[i];
         board.load_fen(pos);
+        engine.clear_cache();
         try
         {
             auto m = engine.find_best_move(board, 500ms).best_move;

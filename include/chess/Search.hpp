@@ -20,7 +20,7 @@ inline constexpr int TT_SIZE = 64;  // in MB
 
 struct SearchResult {
     Move best_move = INVALID_MOVE;
-    Score score = INT_MIN;
+    Score score = -50000;
     Depth depth;
     uint64_t nodes_searched;
     double search_time;

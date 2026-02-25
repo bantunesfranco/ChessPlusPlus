@@ -54,12 +54,10 @@ void test_search_starting_position() {
     SearchResult result = engine.find_best_move(board, 2);
     Move best = result.best_move;
     
-    std::cout << "Best move from starting position: "
-             << square_to_string(best.from()) << square_to_string(best.to()) << std::endl;
+    std::cout << "Best move from starting position: " << board.move_to_san(best) << std::endl;
     
     // Should find a valid move
-    assert(best.from() != Square::INVALID);
-    assert(best.to() != Square::INVALID);
+    assert(best != INVALID_MOVE);
     
     std::cout << "✓ Search test passed!" << std::endl;
 }
@@ -74,14 +72,13 @@ void test_search_capture_preference() {
     board.load_fen("rnb1kbnr/pppppppp/8/3q4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1");
     
     Engine engine;
-    SearchResult result = engine.find_best_move(board, 2ms);
+    SearchResult result = engine.find_best_move(board, 200ms);
     Move best = result.best_move;
 
     // Should capture the queen (E4 x D5)
-    bool is_capture = best.from() == Square::E4 && best.to() == Square::D5;
+    bool is_capture = best.from() == E4 && best.to() == D5;
     
-    std::cout << "Chosen move: " << square_to_string(best.from()) 
-             << square_to_string(best.to()) << std::endl;
+    std::cout << "Chosen move: " << board.move_to_san(best) << std::endl;
     std::cout << (is_capture ? "✓ Correctly captured queen!" : "✗ Failed to capture queen") << std::endl;
     
     assert(is_capture);
@@ -93,15 +90,17 @@ void test_search_checkmate_avoidance() {
     Board board;
     
     // Position where white is in check and must move
-    board.load_fen("rnbqkbnr/pppppppp/8/8/4P3/5Q2/PPPP1PPP/RNB1KBNR b KQkq - 0 1");
-    
+    board.load_fen("rnbqkbnr/ppppp1p1/7p/5p1Q/3PP3/8/PPP2PPP/RNB1KBNR b KQkq e3 0 2");
+
+    assert(board.is_in_check());
+
     Engine engine;
-    SearchResult result = engine.find_best_move(board, 2ms);
+    SearchResult result = engine.find_best_move(board, 200ms);
     Move best = result.best_move;
 
     // Apply the move and check it's legal
     board.make_move(best);
-    assert(board.is_valid_position());
+    assert(board.is_checkmate());
     
     std::cout << "✓ Found valid move avoiding checkmate!" << std::endl;
 }
@@ -117,10 +116,13 @@ void test_search_depth() {
     for (int depth = 1; depth <= 4; ++depth) {
         board.reset();
         SearchResult result = engine.find_best_move(board, (Depth)depth);
-        // Move best = result.best_move;
+        Move best = result.best_move;
 
         std::cout << "Depth " << depth << ": " << result.nodes_searched
                  << " nodes evaluated" << std::endl;
+
+        assert(best != INVALID_MOVE);
+        std::cout << "Best move at depth " << depth << ": " << board.move_to_san(best) << std::endl;
     }
     
     std::cout << "✓ Search at various depths completed!" << std::endl;

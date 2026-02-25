@@ -12,13 +12,13 @@ namespace chess {
         MoveGenerator() = default;
 
         /// Generate all legal moves for board position
-        static void generate_all_moves(const Board& board, MoveList& moves) {
-            board.generate_moves(moves);
+        static void generate_all_moves(const Board& board, MoveList& moves, const bool clear = true) {
+            board.generate_moves(moves, clear);
         }
 
         /// Generate only captures and promotions
-        static void generate_tactical_moves(const Board& board, MoveList& moves) {
-            board.generate_captures(moves);
+        static void generate_tactical_moves(const Board& board, MoveList& moves, const bool clear = true) {
+            board.generate_captures(moves, clear);
         }
 
         /// Check if a specific move is legal

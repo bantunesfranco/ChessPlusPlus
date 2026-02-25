@@ -8,10 +8,6 @@
 
 namespace chess
 {
-    inline Piece make_piece(Color color, PieceType type) {
-        return (Piece)((int)color * 6 + (int)type);
-    }
-
     class ZobristHasher {
     private:
         static inline std::array<std::array<Hash, 64>, 12> piece_hashes{};   // [piece][square]
@@ -38,8 +34,8 @@ namespace chess
             Hash h = 0;
 
             // Hash pieces
-            for (int color = 0; color < 2; ++color) {
-                for (int piece = 0; piece < 6; ++piece) {
+            for (const auto color : COLORS) {
+                for (const auto piece : PIECE_TYPES) {
                     Bitboard bb = pos.pieces[color][piece];
                     while (bb) {
                         const int sq = internal::lsb(bb);
@@ -53,11 +49,11 @@ namespace chess
             h ^= castle_hashes[pos.castle_rights];
 
             // Hash en passant
-            if (pos.en_passant_square != Square::INVALID)
-                h ^= en_passant_hashes[(int)pos.en_passant_square % 8];
+            if (pos.en_passant_square)
+                h ^= en_passant_hashes[pos.en_passant_square.value() % 8];
 
             // Hash side to move
-            if (pos.side_to_move == Color::BLACK)
+            if (pos.side_to_move == BLACK)
                 h ^= black_move_hash;
 
             return h;
@@ -66,60 +62,66 @@ namespace chess
         [[nodiscard]] static Hash update(
             Hash h,
             const Move& move,
-            const Piece moved_piece, const Piece captured_piece,
+            const Piece moved_piece, const std::optional<Piece> captured_piece,
             const uint8_t old_castle_rights, const uint8_t new_castle_rights,
-            const Square old_en_passant, const Square new_en_passant
+            const std::optional<Square> old_en_passant, const std::optional<Square> new_en_passant
         )
         {
             // Remove piece from source
-            h ^= piece_hashes[(int)moved_piece][(int)move.from()];
+            {
+                const int idx = moved_piece.color * 6 + moved_piece.type;
+                h ^= piece_hashes[idx][move.from()];
+            }
 
             // Handle promotion
             if (move.flag() == MoveFlag::PROMOTION) {
-                Piece promoted = make_piece(get_piece_color(moved_piece), move.promotion());
-                h ^= piece_hashes[(int)promoted][(int)move.to()];
+                const int idx = moved_piece.color * 6 + move.promotion();
+                h ^= piece_hashes[idx][move.to()];
             }
-            else
-                h ^= piece_hashes[(int)moved_piece][(int)move.to()];
+            else {
+                const int idx = moved_piece.color * 6 + moved_piece.type;
+                h ^= piece_hashes[idx][move.to()];
+            }
 
             // Handle capture
-            if (captured_piece != Piece::NONE) {
-                h ^= piece_hashes[(int)captured_piece][(int)move.to()];
+            if (captured_piece) {
+                const int idx = captured_piece->color * 6 + captured_piece->type;
+                h ^= piece_hashes[idx][move.to()];
             }
 
             // Handle en passant capture
             if (move.flag() == MoveFlag::EN_PASSANT) {
-                Piece captured_pawn = make_piece(
-                    (get_piece_color(moved_piece) == Color::WHITE) ? Color::BLACK : Color::WHITE,
-                    PieceType::PAWN
-                );
-                auto captured_sq = (Square)((int)move.to() - 8);  // One rank back
-                if (get_piece_color(moved_piece) == Color::BLACK)
-                    captured_sq = (Square)((int)move.to() + 8);
-                h ^= piece_hashes[(int)captured_pawn][(int)captured_sq];
+                const Piece captured_pawn = {COLORS[moved_piece.color ^ 1], PAWN};
+
+                const int offset = (moved_piece.color == WHITE) ? -8 : +8;
+                const Square captured_sq = SQUARES[move.to() + offset];
+
+                const int idx = captured_pawn.color * 6 + captured_pawn.type;
+                h ^= piece_hashes[idx][captured_sq];
             }
 
             // Handle castling rook movement
             if (move.flag() == MoveFlag::CASTLING) {
-                Piece rook = make_piece(get_piece_color(moved_piece), PieceType::ROOK);
+                const Piece rook = {moved_piece.color, ROOK};
 
                 Square rook_from, rook_to;
-                if (move.to() == Square::G1) {
-                    rook_from = Square::H1;
-                    rook_to = Square::F1;
-                } else if (move.to() == Square::C1) {
-                    rook_from = Square::A1;
-                    rook_to = Square::D1;
-                } else if (move.to() == Square::G8) {
-                    rook_from = Square::H8;
-                    rook_to = Square::F8;
+                if (move.to() == G1) {
+                    rook_from = H1;
+                    rook_to = F1;
+                } else if (move.to() == C1) {
+                    rook_from = A1;
+                    rook_to = D1;
+                } else if (move.to() == G8) {
+                    rook_from = H8;
+                    rook_to = F8;
                 } else {
-                    rook_from = Square::A8;
-                    rook_to = Square::D8;
+                    rook_from = A8;
+                    rook_to = D8;
                 }
 
-                h ^= piece_hashes[(int)rook][(int)rook_from];
-                h ^= piece_hashes[(int)rook][(int)rook_to];
+                const int idx = rook.color * 6 + rook.type;
+                h ^= piece_hashes[idx][rook_from];
+                h ^= piece_hashes[idx][rook_to];
             }
 
             // Update castle rights
@@ -128,13 +130,13 @@ namespace chess
                 h ^= castle_hashes[new_castle_rights];
             }
 
-            // Update en passant
-            if (old_en_passant != new_en_passant) {
-                if (old_en_passant != Square::INVALID)
-                    h ^= en_passant_hashes[(int)old_en_passant % 8];
-                if (new_en_passant != Square::INVALID)
-                    h ^= en_passant_hashes[(int)new_en_passant % 8];
-            }
+            // Remove old EP hash
+            if (old_en_passant)
+                h ^= en_passant_hashes[old_en_passant.value() % 8];
+
+            // Add new EP hash
+            if (new_en_passant)
+                h ^= en_passant_hashes[new_en_passant.value() % 8];
 
             // Side to move ALWAYS changes
             h ^= black_move_hash;
