@@ -91,7 +91,7 @@ void test_moves()
     };
 
     std::string solutions[] = {"Qd1+","d5","f5","e6","a4","g6","Nf6","f5","f5","Ne5","f4","Bf5","b4",
-             "Qd2 Qe1","Qxg7+","Ne4","h5","Nb3","Rxe4","g4","Nh6","Bxe4","f6","f4"};
+             "Qd2","Qxg7+","Ne4","h5","Nb3","Rxe4","g4","Nh6","Bxe4","f6","f4"};
 
 
     Engine engine;
@@ -107,8 +107,13 @@ void test_moves()
         try
         {
             auto m = engine.find_best_move(board, 500ms).best_move;
+
             std::cout << "Got: " << board.move_to_san(m) << ", expected: " << solutions[i];
-            const int ok = board.move_to_san(m) == solutions[i];
+            if (i == 13) std::cout << " or Qe1";
+
+            int ok = board.move_to_san(m) == solutions[i];
+            if (i == 13) ok = ok || board.move_to_san(m) == "Qe1";
+
             res += ok;
             std::cout << " " << (ok ? "OK" : "KO") << std::endl;
         } catch( std::exception & e )

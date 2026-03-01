@@ -81,6 +81,12 @@ public:
     /// @throws std::runtime_error if no moves to undo
     void undo_move();
 
+    /// Make a null move (pass turn without moving)
+    void make_null_move();
+
+    /// Undo a null move
+    void undo_null_move();
+
     /// Get move history
     [[nodiscard]] std::vector<Move> move_history() const;
 

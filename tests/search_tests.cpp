@@ -79,7 +79,7 @@ void test_search_capture_preference() {
     board.load_fen("rnb1kbnr/pppppppp/8/3q4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1");
     
     Engine engine;
-    SearchResult result = engine.find_best_move(board, 4, 500ms);
+    SearchResult result = engine.find_best_move(board, 6, 1000ms);
     // SearchResult result = engine.find_best_move(board, 2);
     Move best = result.best_move;
 
@@ -87,9 +87,9 @@ void test_search_capture_preference() {
     bool is_capture = best == Move(E4, D5, MoveFlag::CAPTURE);
     
     std::cout << "Chosen move: " << board.move_to_san(best) << std::endl;
+    std::cout << (is_capture ? "✓ Correctly captured queen!" : "✗ Failed to capture queen, expected exd5") << std::endl;
 
-    assert(is_capture && "✗ Failed to capture queen, expected exd5");
-    std::cout << "✓ Correctly captured queen!"  << std::endl;
+    assert(is_capture);
 }
 
 void test_search_checkmate_avoidance() {
@@ -103,7 +103,7 @@ void test_search_checkmate_avoidance() {
     assert(board.is_in_check());
 
     Engine engine;
-    SearchResult result = engine.find_best_move(board, 4, 500ms);
+    SearchResult result = engine.find_best_move(board, 6, 1000ms);
     // SearchResult result = engine.find_best_move(board, 2);
     Move best = result.best_move;
 

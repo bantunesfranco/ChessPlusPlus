@@ -155,8 +155,10 @@ namespace chess
                 const auto target  = get_piece_at(to);
                 const auto rank_to = square_rank(to);
 
-                if (!target.has_value() || target->type == KING)
+                if (!target.has_value() || target->type == KING) {
+                    attacks &= attacks - 1;
                     continue;  // Can't capture the king or own pieces
+                }
 
                 assert(target.has_value() && "There should be a piece on the target square for a capture move");
 
@@ -867,7 +869,7 @@ namespace chess
         position.halfmove_clock++;
 
         // Simple approach: recompute hash
-        position.zobrist_hash = ZobristHasher::compute(position);
+        position.zobrist_hash = ZobristHasher::toggle_side_to_move(position.zobrist_hash);
 
         update_occupancy();
     }
@@ -1426,6 +1428,14 @@ namespace chess
         if (impl->undo_history.empty())
             throw std::runtime_error("No moves to undo");
         impl->undo_move();
+    }
+
+    void Board::make_null_move() {
+        impl->make_null_move();
+    }
+
+    void Board::undo_null_move() {
+        impl->undo_null_move();
     }
 
     std::vector<Move> Board::move_history() const {

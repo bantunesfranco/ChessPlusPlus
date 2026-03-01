@@ -279,7 +279,7 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, Score beta, 
 
     stats.nodes++;
 
-    // Check extension — capped to prevent runaway depth
+    // Check extension
     const bool in_check = board.is_in_check();
     constexpr int MAX_EXTENSIONS = 16;
     if (in_check && extensions < MAX_EXTENSIONS) {
@@ -295,8 +295,38 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, Score beta, 
     if (moves.empty())
         return in_check ? -CHECKMATE + ply : 0;
 
-    if (board.is_50_move_draw() || board.is_threefold_repetition())
+    if (board.is_50_move_draw() || board.is_threefold_repetition() || board.is_stalemate())
         return 0;
+
+    // ============================================================
+    // NULL MOVE PRUNING
+    // ============================================================
+    if (depth >= 2 && !in_check && ply > 0) {
+        const int reduction = (depth > 6) ? 3 : 2;  // Reduce by 2-3 plies
+
+        board.make_null_move();
+        const Score null_score = -negamax(board, depth - 1 - reduction, -beta, -beta + 1, ply + 1, extensions);
+        board.undo_null_move();
+
+        // If null move fails high, we can prune this branch
+        if (null_score >= beta) {
+            return beta;
+        }
+    }
+
+    // ============================================================
+    // FUTILITY PRUNING
+    // ============================================================
+    constexpr std::array FUTILITY_MARGINS = {0, 50, 200, 400, 600};
+
+    Score stand_pat = 0;
+    bool can_use_futility = false;
+
+    if (depth <= 4 && !in_check && ply > 0) {
+        stand_pat = evaluate(board);
+        can_use_futility = true;
+    }
+    // ============================================================
 
     std::vector<ScoredMove> scored_moves = score_moves(moves, board, ttmove);
 
@@ -305,6 +335,17 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, Score beta, 
     bool  first_move = true;
 
     for (const auto& [move, _] : scored_moves) {
+        // ============================================================
+        // FUTILITY PRUNING - Prune quiet moves at shallow depths
+        // ============================================================
+        if (can_use_futility && !move.is_capture() && !move.is_promotion()) {
+            const Score margin = FUTILITY_MARGINS[depth];
+            if (stand_pat + margin <= alpha) {
+                continue;  // Skip this move
+            }
+        }
+        // ============================================================
+
         board.make_move(move);
 
         int reduction = 0;
@@ -428,7 +469,7 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, Score beta, 
 //     return best_result;
 // }
 
-    SearchResult Engine::Impl::search_iterative(const Board& board, const std::chrono::milliseconds time_limit) {
+SearchResult Engine::Impl::search_iterative(const Board& board, const std::chrono::milliseconds time_limit) {
     stats.start_time = std::chrono::high_resolution_clock::now();
     stop_requested   = false;
     stats.nodes      = 0;
@@ -436,22 +477,15 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, Score beta, 
     SearchResult best_result{};
     Board working_board = board;
 
-    std::cout << "[Search] Starting iterative deepening with " << time_limit.count() << "ms time limit" << std::endl;
 
     for (int depth = 1; depth <= config.max_depth; ++depth) {
-        std::cout << "[Search] Checking time before depth " << depth << ": " << stats.elapsed_seconds() * 1000 << "ms elapsed" << std::endl;
 
         // Check if we're out of time BEFORE starting a new depth
-        if (depth > 1 && stats.elapsed_seconds() * 1000 > time_limit.count()) {
-            std::cout << "[Search] Time limit exceeded, stopping" << std::endl;
+        if (depth > 1 && stats.elapsed_seconds() * 1000 > time_limit.count())
             break;
-        }
-
-        std::cout << "[Search] Starting depth " << depth << std::endl;
 
         MoveList moves;
         working_board.generate_moves(moves);
-        std::cout << "[Search] Generated " << moves.size() << " moves at depth " << depth << std::endl;
         if (moves.empty()) break;
 
         Score alpha      = -CHECKMATE;
@@ -468,16 +502,10 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, Score beta, 
         }
 
         std::vector<ScoredMove> scored_moves = score_moves(moves, working_board, ttmove);
-        std::cout << "[Search] Scored " << scored_moves.size() << " moves" << std::endl;
 
         bool first_move = true;
-        int move_count = 0;
 
         for (const auto& [move, score] : scored_moves) {
-            move_count++;
-            std::cout << "[Search] Depth " << depth << " - Processing move " << move_count << "/" << scored_moves.size()
-                      << " (score=" << score << ")" << std::endl;
-
             working_board.make_move(move);
 
             int reduction = 0;
@@ -486,47 +514,36 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, Score beta, 
 
             Score result_score;
             if (first_move) {
-                std::cout << "[Search]   First move, calling negamax(depth=" << (depth-1) << ")" << std::endl;
                 result_score = -negamax(working_board, depth - 1, -beta, -alpha, 1, 0);
                 first_move = false;
             } else {
                 int reduced_depth = depth - 1 - reduction;
-                std::cout << "[Search]   Other move, calling negamax(depth=" << reduced_depth << ")" << std::endl;
                 result_score = -negamax(working_board, reduced_depth, -alpha - 1, -alpha, 1, 0);
                 if (result_score > alpha) {
-                    std::cout << "[Search]   Score improved, re-searching with full window" << std::endl;
                     result_score = -negamax(working_board, depth - 1, -beta, -alpha, 1, 0);
                 }
             }
-
-            std::cout << "[Search]   Negamax returned: " << result_score << std::endl;
 
             working_board.undo_move();
 
             if (result_score > best_score) {
                 best_score = result_score;
                 best_move  = move;
-                std::cout << "[Search]   New best move!" << std::endl;
             }
 
             alpha = std::max(alpha, result_score);
             if (alpha >= beta) {
-                std::cout << "[Search]   Beta cutoff!" << std::endl;
                 break;
             }
         }
 
-        std::cout << "[Search] Depth " << depth << " completed: best_move=" << (best_move != INVALID_MOVE ? "valid" : "INVALID")
-                  << ", score=" << best_score << ", nodes=" << stats.nodes << std::endl;
+
 
         best_result = { best_move, best_score, (Depth)depth, stats.nodes, stats.elapsed_seconds() };
 
         if (config.on_iteration_complete)
             config.on_iteration_complete(best_result);
     }
-
-    std::cout << "[Search] Final result: depth=" << best_result.depth << ", nodes=" << best_result.nodes_searched
-              << ", time=" << best_result.search_time << "s" << std::endl;
 
     return best_result;
 }

@@ -143,6 +143,10 @@ namespace chess
 
             return h;
         }
+
+        [[nodiscard]] static Hash toggle_side_to_move(Hash h) {
+            return h ^ black_move_hash;
+        }
     };
 
 }
