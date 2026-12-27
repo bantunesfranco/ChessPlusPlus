@@ -21,6 +21,7 @@ constexpr ImU32 TARGET = IM_COL32(30, 80, 30, 110);
 const char* color_name(const Color color) { return color == Color::WHITE ? "White" : "Black"; }
 
 std::string score_text(const Score white_score) {
+    if (std::abs(white_score) == CHECKMATE) return white_score > 0 ? "1-0" : "0-1";
     if (is_mate(white_score)) return std::format("{}M{}", white_score > 0 ? "+" : "-", mate_distance(white_score));
     return std::format("{:+.2f}", white_score / 100.0);
 }
@@ -253,6 +254,10 @@ void App::draw_board(const float size) {
 }
 
 std::optional<Score> App::white_score() const {
+    // A finished game needs no opinion
+    if (const auto result = game.viewed().game_result())
+        return *result == 0.5 ? 0 : *result == 1.0 ? CHECKMATE : -CHECKMATE;
+
     // While an engine thinks about the position on the board, its opinion is the newest
     if (game.at_end()) {
         const Color side = game.latest().side_to_move();
@@ -278,7 +283,7 @@ void App::draw_evaluation_bar(const float height) {
     draw->AddRectFilled(at, {at.x + width, split}, flipped ? WHITE : BLACK);
     draw->AddRectFilled({at.x, split}, {at.x + width, at.y + height}, flipped ? BLACK : WHITE);
     ImGui::Dummy({width, height});
-    if (score) ImGui::SetItemTooltip("%s for White", score_text(*score).c_str());
+    if (score) ImGui::SetItemTooltip("%s, seen from White", score_text(*score).c_str());
 }
 
 void App::draw_promotion_choice() {
@@ -301,6 +306,52 @@ void App::draw_promotion_choice() {
     ImGui::NewLine();
     if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+}
+
+/// How the finished game went, from the human's point of view if there is just one
+std::string App::outcome() const {
+    const double result = game.latest().game_result().value_or(0.5);
+    if (result == 0.5) return "Draw";
+    const Color winner = result == 1.0 ? Color::WHITE : Color::BLACK;
+    const bool human_won = players[(int)winner].engine_index < 0;
+    const bool human_lost = players[(int)opposite(winner)].engine_index < 0;
+    if (human_won && !human_lost) return "You win!";
+    if (human_lost && !human_won) return "You lose";
+    return std::format("{} wins", color_name(winner));
+}
+
+void App::draw_game_over(const ImVec2 center) {
+    const std::string result = game.result();
+    if (result.empty()) {
+        end_announced = false;  // a new game, or the last move was taken back
+    } else if (!end_announced) {
+        end_announced = true;
+        ImGui::OpenPopup("Game over");
+    }
+
+    // Beside the board and barely dimmed, because the final position is worth seeing
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, {0.5f, 0.5f});
+    ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, {0, 0, 0, 0.25f});
+    if (ImGui::BeginPopupModal("Game over", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.8f);
+        ImGui::TextUnformatted(outcome().c_str());
+        ImGui::PopFont();
+        ImGui::TextUnformatted(result.c_str());
+        for (const Color color : {Color::WHITE, Color::BLACK})
+            ImGui::TextDisabled("%s: %s", color_name(color), engine_name(players[(int)color].engine_index).c_str());
+        const int moves = (game.last_ply() + 1) / 2;
+        ImGui::TextDisabled("%d %s", moves, moves == 1 ? "move" : "moves");
+        ImGui::Spacing();
+
+        if (ImGui::Button("New game")) {
+            start_game("");
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Review") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
 }
 
 // ============================================================================
@@ -492,6 +543,7 @@ void App::draw() {
     draw_promotion_choice();
 
     ImGui::SameLine();
+    const ImVec2 panel_at = ImGui::GetCursorScreenPos(), panel_size = ImGui::GetContentRegionAvail();
     ImGui::BeginChild("panel");
     ImGui::PushItemWidth(ImGui::GetFontSize() * 14);
     draw_players();
@@ -501,5 +553,6 @@ void App::draw() {
     draw_position();
     ImGui::PopItemWidth();
     ImGui::EndChild();
+    draw_game_over({panel_at.x + panel_size.x / 2, panel_at.y + panel_size.y / 2});
     ImGui::End();
 }

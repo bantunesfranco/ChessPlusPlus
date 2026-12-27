@@ -51,6 +51,7 @@ private:
     bool dragging = false;
     chess::Move promotion;   // waiting for the player to choose a piece
     bool ask_promotion = false;
+    bool end_announced = false;  // the end of a game is announced once
     std::string fen_input;
     int moves_shown = 0;     // to scroll the move list when it grows
 
@@ -69,6 +70,7 @@ private:
     void draw_board(float size);
     void draw_evaluation_bar(float height);
     void draw_promotion_choice();
+    void draw_game_over(ImVec2 center);
     void draw_players();
     void draw_controls();
     void draw_engine_view();
@@ -76,5 +78,6 @@ private:
     void draw_position();
     void handle_keys();
     [[nodiscard]] std::string engine_name(int index) const;
+    [[nodiscard]] std::string outcome() const;
     [[nodiscard]] std::optional<chess::Score> white_score() const;
 };
