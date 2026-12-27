@@ -1,0 +1,33 @@
+[workspace]
+name               = "chess-engine"
+version            = "1.0.0"
+cxx                = "23"
+warnings           = "all"
+warnings.msvc_like = "high"   # /Wall is too noisy with MSVC's own headers
+warnings_as_errors = true
+flags.gcc_like     = ["-Wno-deprecated-declarations"]
+
+[profile.debug]
+opt        = "none"
+debug_info = true
+
+[profile.release]
+opt            = "max"
+debug_info     = false
+asserts        = false
+lto            = false
+flags.gcc_like = ["-march=native"]   # binaries only run on CPUs like the build machine's
+
+[lib.chess-engine]
+sources        = ["src/**/*.cpp"]
+include.public = ["include"]
+include        = ["src"]
+
+# Tests check with assert(), so they undo the release profile's NDEBUG.
+[test.unit]
+programs        = ["tests/unit/*.cpp"]
+labels          = ["unit"]
+deps            = ["chess-engine"]
+timeout         = "60s"
+flags.gcc_like  = ["-UNDEBUG"]
+flags.msvc_like = ["/UNDEBUG"]

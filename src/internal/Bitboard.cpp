@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstring>
 
 #include "../../include/chess/internal/Bitboard.hpp"
 
