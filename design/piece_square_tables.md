@@ -76,7 +76,7 @@ constexpr int PAWN_MG[64] = {
     6,  12,  16,  24,  24,  16,  12,   6,   // Rank 4: center pawns stronger
     8,  16,  24,  32,  32,  24,  16,   8,   // Rank 5: passed pawn territory
    12,  24,  36,  48,  48,  36,  24,  12,   // Rank 6: critical advancement
-    0,   0,   0,   0,   0,   0,   0,   0,   // Rank 7: promotion (handled specially)
+   50,  50,  50,  50,  50,  50,  50,  50,   // Rank 7: one step from promotion
     0,   0,   0,   0,   0,   0,   0,   0,   // Rank 8: shouldn't exist
 };
 
@@ -250,27 +250,14 @@ constexpr int QUEEN_EG[64] = {
 // During middlegame, king safety is CRITICAL
 // Incentivize staying in corner (castled position)
 constexpr int KING_MG[64] = {
-   -40, -30, -30, -30, -30, -30, -30, -40,  // Rank 8
-   -30, -20, -10, -10, -10, -10, -20, -30,  // Rank 7
-   -20, -10,   0,   0,   0,   0, -10, -20,  // Rank 6
-   -10,   0,   5,   5,   5,   5,   0, -10,  // Rank 5
-     0,   5,  10,  10,  10,  10,   5,   0,  // Rank 4
-    -5,   0,   5,  10,  10,   5,   0,  -5,  // Rank 3
-   -30, -20, -10, -10, -10, -10, -20, -30,  // Rank 2
-   -50, -40, -30, -30, -30, -30, -40, -50,  // Rank 1
-};
-
-// Better representation: castled king bonuses
-constexpr int KING_MG_CASTLED[64] = {
-    // Kingside castled (king on g1): safe in corner
-     0,   0,   0,   0,   0,   0,   0,   0,
-     0,   0,   0,   0,   0,   0,   0,   0,
-    10,  10,   5,   0,   0,   5,  10,  10,
-     5,   5,   0,   0,   0,   0,   5,   5,
-     0,   0,   0,   0,   0,   0,   0,   0,
-   -10, -10,   0,   0,   0,   0, -10, -10,
-   -20, -10,   0,   0,   0,   0, -10, -20,
-   -50, -40, -30, -20, -20, -30, -40, -50,
+     20,  30,  10,   0,   0,  10,  30,  20,  // Rank 1: castled is best
+     20,  20,   0,   0,   0,   0,  20,  20,  // Rank 2
+    -10, -20, -20, -20, -20, -20, -20, -10,  // Rank 3
+    -20, -30, -30, -40, -40, -30, -30, -20,  // Rank 4
+    -30, -40, -40, -50, -50, -40, -40, -30,  // Rank 5
+    -30, -40, -40, -50, -50, -40, -40, -30,  // Rank 6
+    -30, -40, -40, -50, -50, -40, -40, -30,  // Rank 7
+    -30, -40, -40, -50, -50, -40, -40, -30,  // Rank 8
 };
 ```
 

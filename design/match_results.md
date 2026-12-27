@@ -1,0 +1,35 @@
+# Match Results
+
+Every change to playing strength is measured by a match against the version before it.
+Newest last. Wins, draws and losses are from the new version's point of view.
+
+**Conditions:** 15 ms per move, 16 MB hash, random 8-ply openings with a depth-4 score
+within 80 centipawns, each played once with either colour. The Elo range is the 95%
+confidence interval; a range that includes 0 means the change is not proven either way.
+Such short games exaggerate differences, so compare rows with each other rather than
+with ratings elsewhere.
+
+## Versions
+
+| Version | Change | Opponent | Games | W | D | L | Score | Elo (95% range) |
+|---|---|---|---|---|---|---|---|---|
+| v1 | Correct rules, basic alpha-beta, UCI | v1 (check of the setup) | 60 | 26 | 8 | 26 | 50.0% | 0 (-83 to +83) |
+| v2 | Null move, late move reductions, check extensions, aspiration windows, cheaper capture search | v1 | 300 | 291 | 4 | 5 | 97.7% | +649 (+556 to +848) |
+| v3 | King table was upside down, pawns on the 7th rank were worth less than on the 6th | v2 | 300 | 192 | 25 | 83 | 68.2% | +132 (+94 to +174) |
+| v4 | Passed, isolated and doubled pawns, mobility, king safety, bishop pair, rook files | v3 | 300 | 180 | 43 | 77 | 67.2% | +124 (+87 to +164) |
+
+## Single features
+
+Each feature is tested by playing the version that has it against a copy without it.
+
+| Version | Feature | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|---|
+| v2 | Check extensions | 360 | 178 | 59 | 123 | 57.6% | +53 (+21 to +87) | yes |
+| v2 | Aspiration windows | 360 | 176 | 64 | 120 | 57.8% | +54 (+22 to +88) | yes |
+| v4 | Mobility | 300 | 175 | 51 | 74 | 66.8% | +122 (+85 to +161) | yes |
+| v4 | Attack on the enemy king | 300 | 129 | 69 | 102 | 54.5% | +31 (-3 to +66) | yes, probably helps |
+| v4 | Bishop pair and rook files | 300 | 129 | 63 | 108 | 53.5% | +24 (-11 to +60) | yes, probably helps |
+| v4 | Pawn structure | 300 | 133 | 53 | 114 | 53.2% | +22 (-14 to +58) | see next row |
+| v4 | Pawn structure, more games | 1000 | 418 | 204 | 378 | 52.0% | +14 (-5 to +33) | yes, probably helps |
+| v4 | Pawn shield | 300 | 121 | 54 | 125 | 49.3% | -5 (-40 to +31) | see next rows |
+| v4 | Pawn shield, more games | 1000 | 384 | 201 | 415 | 48.4% | -11 (-30 to +8) | see next row |
