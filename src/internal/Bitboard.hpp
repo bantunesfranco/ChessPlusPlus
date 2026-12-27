@@ -6,6 +6,8 @@
 
 namespace chess::internal {
 
+    using Bitboard = uint64_t;  // one bit per square, A1 = bit 0
+
     /// Get bit at square
     [[nodiscard]] inline bool get_bit(const Bitboard bb, Square sq) {
         return (bb >> static_cast<int>(sq)) & 1ULL;
@@ -130,11 +132,12 @@ namespace chess::internal {
         return rook_attacks(sq, occupancy) | bishop_attacks(sq, occupancy);
     }
 
-    // // Pre-computed attack masks (non-sliding pieces)
+    // Pre-computed attack masks (non-sliding pieces), filled in by init_attacks()
     inline Bitboard KNIGHT_ATTACKS[64] = {};
     inline Bitboard KING_ATTACKS[64] = {};
     inline Bitboard PAWN_ATTACKS[2][64] = {};  // [color][square]
 
+    /// Safe to call repeatedly and from several threads; only the first call does work
     void init_attacks();
 
 }  // namespace chess::internal

@@ -7,6 +7,7 @@
 #include "chess/Board.hpp"
 #include "chess/Eval.hpp"
 #include "chess/Search.hpp"
+#include "chess/Uci.hpp"
 
 // Convenience namespace alias
 namespace ch = chess;

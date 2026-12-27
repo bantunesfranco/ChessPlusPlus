@@ -23,6 +23,10 @@ sources        = ["src/**/*.cpp"]
 include.public = ["include"]
 include        = ["src"]
 
+[bin.chess-uci]
+sources = ["uci.cpp"]
+deps    = ["chess-engine"]
+
 # Tests check with assert(), so they undo the release profile's NDEBUG.
 [test.unit]
 programs        = ["tests/unit/*.cpp"]

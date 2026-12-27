@@ -1,8 +1,9 @@
 #pragma once
 
 #include <array>
-#include <string>
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 
 namespace chess {
     // Basic enumerations
@@ -28,52 +29,24 @@ namespace chess {
         NONE = 12
     };
 
-    using Bitboard = uint64_t;  // 64-bit bitboard
-    using Depth    = int8_t;    // Search depth
-    using Hash     = uint64_t;  // Zobrist hash
-    using Score    = int32_t;   // Evaluation score in centipawns
+    using Hash  = uint64_t;  // Zobrist hash
+    using Score = int32_t;   // Evaluation score in centipawns
 
-    // Special score values
+    // Special score values. Being mated in n plies scores -(CHECKMATE - n).
     constexpr Score CHECKMATE = 32700;
     constexpr Score STALEMATE = 0;
     constexpr Score ILLEGAL_SCORE = -32768;
 
-    static constexpr std::array<double, 6> PIECE_VALUES = { 100, 320, 330, 500, 900, 0 };
+    inline constexpr std::array<Score, 6> PIECE_VALUES = { 100, 320, 330, 500, 900, 0 };
 
     // Move flags
     enum class MoveFlag : uint8_t {
         NORMAL = 0,
         CAPTURE = 1,
         PROMOTION = 2,
-        CASTLING = 3,
-        EN_PASSANT = 4
-    };
-
-    enum class CastleRights : uint8_t {
-        NO_CASTLE = 0,
-        WHITE_KINGSIDE = 1,
-        WHITE_QUEENSIDE = 2,
-        BLACK_KINGSIDE = 4,
-        BLACK_QUEENSIDE = 8
-    };
-
-    struct Position {
-        // 12 bitboards: 6 piece types × 2 colors
-        Bitboard pieces[2][6];  // [color][piece_type]
-
-        // Convenience bitboards
-        Bitboard occupancy[2];      // All pieces per color
-        Bitboard occupancy_all;     // All pieces on board
-
-        // Game state
-        Color side_to_move;
-        uint8_t castle_rights;      // Bitmask (4 bits for 4 castling rights)
-        Square en_passant_square;   // NO_SQUARE if none
-        uint16_t halfmove_clock;    // For 50-move rule
-        uint32_t fullmove_number;   // Starting at 1, increments after black move
-
-        // Zobrist hash for transposition table lookups
-        Hash zobrist_hash;
+        CAPTURE_PROMOTION = 3,
+        CASTLING = 4,
+        EN_PASSANT = 5
     };
 
     // Utility functions for Square
@@ -83,12 +56,26 @@ namespace chess {
 
     // Mate detection helpers
     inline bool is_mate(const Score s) { return std::abs(s) >= CHECKMATE - 100; }
-    inline int mate_distance(const Score s) { return (CHECKMATE - std::abs(s)) / 2;}
+    /// Moves (not plies) until mate, for a score where is_mate() is true
+    inline int mate_distance(const Score s) { return (CHECKMATE - std::abs(s) + 1) / 2; }
 
     std::string square_to_string(Square sq);
     Square string_to_square(const std::string& s);
     char piece_to_char(Piece p);
-    PieceType get_piece_type(Piece p);
-    Color get_piece_color(Piece p);
+
+    constexpr Color opposite(const Color c) { return c == Color::WHITE ? Color::BLACK : Color::WHITE; }
+
+    constexpr Piece make_piece(const Color color, const PieceType type) {
+        return type == PieceType::NONE ? Piece::NONE : Piece(static_cast<int>(color) * 6 + static_cast<int>(type));
+    }
+
+    constexpr PieceType get_piece_type(const Piece p) {
+        return p == Piece::NONE ? PieceType::NONE : PieceType(static_cast<int>(p) % 6);
+    }
+
+    /// Color of a piece. Piece::NONE has no color, so check for it first.
+    constexpr Color get_piece_color(const Piece p) {
+        return static_cast<int>(p) < 6 ? Color::WHITE : Color::BLACK;
+    }
 
 }  // namespace chess

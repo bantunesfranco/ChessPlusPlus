@@ -1,7 +1,10 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
+#include <string>
 
 #include "types.hpp"
 
@@ -14,8 +17,13 @@ namespace chess {
     public:
         Move() = default;
 
+        /// Board works out the flag itself, so Move(from, to) is enough to play a
+        /// move, including castling and en passant. A promotion needs its piece.
+        /// @throws std::invalid_argument if a square is Square::INVALID
         Move(Square from, Square to, MoveFlag flag = MoveFlag::NORMAL,
              PieceType promotion = PieceType::NONE) {
+            if (from >= Square::INVALID || to >= Square::INVALID)
+                throw std::invalid_argument("Move needs two valid squares");
             data = (static_cast<int>(from)) |
                    (static_cast<int>(to) << 6) |
                    (static_cast<int>(flag) << 12) |
@@ -29,18 +37,26 @@ namespace chess {
         [[nodiscard]] PieceType promotion() const { return PieceType((data >> 15) & 0x7); }
 
         // Query methods
-        [[nodiscard]] bool is_capture() const { return flag() == MoveFlag::CAPTURE; }
-        [[nodiscard]] bool is_promotion() const { return flag() == MoveFlag::PROMOTION; }
+        [[nodiscard]] bool is_capture() const {
+            return flag() == MoveFlag::CAPTURE || flag() == MoveFlag::CAPTURE_PROMOTION || is_en_passant();
+        }
+        [[nodiscard]] bool is_promotion() const {
+            return flag() == MoveFlag::PROMOTION || flag() == MoveFlag::CAPTURE_PROMOTION;
+        }
         [[nodiscard]] bool is_castling() const { return flag() == MoveFlag::CASTLING; }
         [[nodiscard]] bool is_en_passant() const { return flag() == MoveFlag::EN_PASSANT; }
 
-        // Comparison
+        // Comparison (includes the flag)
         bool operator==(const Move& other) const { return data == other.data; }
         bool operator!=(const Move& other) const { return data != other.data; }
 
-        // Conversion to/from algebraic notation
+        /// UCI notation, such as "e2e4" or "e7e8q"
         [[nodiscard]] std::string to_uci() const;
-        static Move from_uci(const std::string& uci_str);
+
+        /// Parse UCI notation. The text does not say whether a move is a capture,
+        /// so the flag is only ever NORMAL or PROMOTION.
+        /// @throws std::invalid_argument if the text is malformed
+        [[nodiscard]] static Move from_uci(const std::string& uci_str);
 
         [[nodiscard]] uint32_t raw() const { return data; }
     };
@@ -69,14 +85,5 @@ namespace chess {
         auto end() { return moves.begin() + count; }
         [[nodiscard]] auto begin() const { return moves.begin(); }
         [[nodiscard]] auto end() const { return moves.begin() + count; }
-    };
-
-    struct MoveUndo {
-        Move move;
-        Piece captured_piece;
-        uint8_t old_castle_rights;
-        Square old_en_passant;
-        uint16_t old_halfmove_clock;
-        Hash old_hash;
     };
 }  // namespace chess

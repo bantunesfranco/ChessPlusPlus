@@ -1,9 +1,13 @@
 #include <cassert>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 #include "chess/Board.hpp"
 #include "chess/Move.hpp"
+#include "chess/MoveGenerator.hpp"
 
 using namespace chess;
 
@@ -18,6 +22,19 @@ void test_assert(bool condition, const std::string& test_name) {
     }
     std::cout << "✓ " << test_name << std::endl;
 }
+
+template <typename Exception, typename Function>
+void test_throws(Function function, const std::string& test_name) {
+    bool thrown = false;
+    try {
+        function();
+    } catch (const Exception&) {
+        thrown = true;
+    }
+    test_assert(thrown, test_name);
+}
+
+const std::string START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 // ============================================================================
 // Test: Initialization
@@ -155,22 +172,22 @@ void test_captures() {
     // Position with a capture available
     board.load_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
     
-    // Black plays e5
-    Move e5(Square::E7, Square::E5, MoveFlag::NORMAL);
-    board.make_move(e5);
+    // Black plays d5
+    Move d5(Square::D7, Square::D5, MoveFlag::NORMAL);
+    board.make_move(d5);
     
-    // White captures: e4xe5
-    Move capture(Square::E4, Square::E5, MoveFlag::CAPTURE);
+    // White captures: e4xd5
+    Move capture(Square::E4, Square::D5, MoveFlag::CAPTURE);
     board.make_move(capture);
     
-    test_assert(board.piece_at(Square::E5) == Piece::WHITE_PAWN, "White pawn on E5 after capture");
+    test_assert(board.piece_at(Square::D5) == Piece::WHITE_PAWN, "White pawn on D5 after capture");
     test_assert(board.piece_at(Square::E4) == Piece::NONE, "E4 empty after capture");
     test_assert(board.halfmove_clock() == 0, "Halfmove clock reset on capture");
     
     // Undo capture
     board.undo_move();
     test_assert(board.piece_at(Square::E4) == Piece::WHITE_PAWN, "Pawn back on E4");
-    test_assert(board.piece_at(Square::E5) == Piece::BLACK_PAWN, "Black pawn restored");
+    test_assert(board.piece_at(Square::D5) == Piece::BLACK_PAWN, "Black pawn restored");
 }
 
 // ============================================================================
@@ -224,7 +241,7 @@ void test_promotion() {
     
     Board board;
     // White pawn on E7, ready to promote
-    board.load_fen("8/4P3/8/8/8/8/8/7K w - - 0 1");
+    board.load_fen("k7/4P3/8/8/8/8/8/7K w - - 0 1");
     
     // Generate moves
     MoveList moves;
@@ -468,6 +485,13 @@ void test_position_validation() {
     // Load a valid position
     board.load_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1");
     test_assert(board.is_valid_position(), "Custom valid position is valid");
+
+    board.load_fen("4k3/8/8/8/8/P7/PPPPPPPP/4K3 w - - 0 1");
+    test_assert(!board.is_valid_position(), "Nine pawns are not reachable");
+    board.load_fen("4k3/8/8/8/8/8/PPPPPPPP/QQ2K3 w - - 0 1");
+    test_assert(!board.is_valid_position(), "Two queens and eight pawns are not reachable");
+    board.load_fen("4k3/8/8/8/8/8/PPPPPPP1/QQ2K3 w - - 0 1");
+    test_assert(board.is_valid_position(), "Two queens and seven pawns are reachable");
 }
 
 // ============================================================================
@@ -511,6 +535,244 @@ void test_display() {
 }
 
 // ============================================================================
+// Test: Construction, Copy and Move
+// ============================================================================
+
+void test_construction() {
+    std::cout << "\n=== Testing Construction ===" << std::endl;
+
+    static_assert(std::is_nothrow_move_constructible_v<Board>);
+    static_assert(std::is_nothrow_move_assignable_v<Board>);
+
+    Board board;
+    test_assert(board.to_fen() == START_FEN, "Default board is the starting position");
+
+    Board copy = board;
+    copy.make_move(Move(Square::E2, Square::E4));
+    test_assert(board.to_fen() == START_FEN, "Changing a copy leaves the original alone");
+
+    const std::string fen = copy.to_fen();
+    const Board moved = std::move(copy);
+    test_assert(moved.to_fen() == fen, "Moving keeps the position");
+}
+
+// ============================================================================
+// Test: Legality
+// ============================================================================
+
+void test_legality() {
+    std::cout << "\n=== Testing Legality ===" << std::endl;
+
+    Board board;
+    test_assert(board.is_legal_move(Move(Square::E2, Square::E4)), "e2e4 is legal");
+    test_assert(!board.is_legal_move(Move(Square::E2, Square::E6)), "Pawn cannot jump four ranks");
+    test_assert(!board.is_legal_move(Move(Square::A1, Square::H6)), "Rook cannot move like that");
+    test_assert(!board.is_legal_move(Move(Square::E7, Square::E5)), "Cannot move the opponent's pawn");
+    test_assert(!board.is_legal_move(Move(Square::E4, Square::E5)), "Cannot move from an empty square");
+    test_assert(!board.is_legal_move(Move()), "Default move is not legal");
+
+    test_throws<std::invalid_argument>([&] { board.make_move(Move(Square::E2, Square::E6)); },
+                                       "make_move rejects an illegal move");
+    test_assert(board.to_fen() == START_FEN, "Rejected move leaves the board unchanged");
+    test_throws<std::runtime_error>([&] { board.undo_move(); }, "Nothing to undo");
+
+    // The flag is worked out by the board, so plain from/to moves are enough.
+    board.load_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    board.make_move(Move(Square::E1, Square::G1));
+    test_assert(board.piece_at(Square::F1) == Piece::WHITE_ROOK, "Unflagged castling moves the rook");
+    test_assert(board.move_history().back().is_castling(), "History has the castling flag");
+
+    board.load_fen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+    board.make_move(Move(Square::E5, Square::D6));
+    test_assert(board.piece_at(Square::D5) == Piece::NONE, "Unflagged en passant removes the pawn");
+
+    board.load_fen("k7/4P3/8/8/8/8/8/7K w - - 0 1");
+    test_assert(!board.is_legal_move(Move(Square::E7, Square::E8)), "Promotion needs a piece");
+}
+
+// ============================================================================
+// Test: Pawn Attacks
+// ============================================================================
+
+void test_pawn_checks() {
+    std::cout << "\n=== Testing Pawn Checks ===" << std::endl;
+
+    Board board;
+    board.load_fen("4k3/8/8/8/8/3p4/4K3/8 w - - 0 1");
+    test_assert(board.is_in_check(), "Black pawn on D3 checks E2");
+    board.load_fen("4k3/3P4/8/8/8/8/8/4K3 b - - 0 1");
+    test_assert(board.is_in_check(), "White pawn on D7 checks E8");
+    board.load_fen("4k3/8/8/8/3K4/3p4/8/8 w - - 0 1");
+    test_assert(!board.is_in_check(), "Pawn does not attack straight back");
+}
+
+// ============================================================================
+// Test: Castling Rights
+// ============================================================================
+
+void test_castling_rights() {
+    std::cout << "\n=== Testing Castling Rights ===" << std::endl;
+
+    const std::string fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+    Board board;
+    board.load_fen(fen);
+    board.make_move(Move(Square::E1, Square::E2));
+    test_assert(!board.can_castle_kingside(Color::WHITE) && !board.can_castle_queenside(Color::WHITE),
+                "King move loses both rights");
+    test_assert(board.can_castle_kingside(Color::BLACK), "Black keeps its rights");
+
+    board.load_fen(fen);
+    board.make_move(Move(Square::H1, Square::H8));
+    test_assert(!board.can_castle_kingside(Color::WHITE), "Moved rook loses its right");
+    test_assert(!board.can_castle_kingside(Color::BLACK), "Captured rook loses its right");
+    test_assert(board.can_castle_queenside(Color::BLACK), "Other rook keeps its right");
+}
+
+// ============================================================================
+// Test: Counters, En Passant Square
+// ============================================================================
+
+void test_counters() {
+    std::cout << "\n=== Testing Counters ===" << std::endl;
+
+    Board board;
+    board.make_move(Move(Square::G1, Square::F3));
+    test_assert(board.en_passant_square() == Square::INVALID, "Knight move sets no en passant square");
+    test_assert(board.fullmove_number() == 1, "Fullmove number stays after White's move");
+    board.make_move(Move(Square::G8, Square::F6));
+    test_assert(board.fullmove_number() == 2, "Fullmove number advances after Black's move");
+    test_assert(board.to_fen() == "rnbqkb1r/pppppppp/5n2/8/8/5N2/PPPPPPPP/RNBQKB1R w KQkq - 2 2", "FEN after two moves");
+}
+
+// ============================================================================
+// Test: Captures and Promotions
+// ============================================================================
+
+void test_capture_generation() {
+    std::cout << "\n=== Testing Capture Generation ===" << std::endl;
+
+    Board board;
+    MoveList moves;
+
+    // e7 can take d8 (four promotions) or advance is blocked by the king on e8.
+    board.load_fen("3rk3/4P3/8/8/8/8/8/4K3 w - - 0 1");
+    board.generate_captures(moves);
+    test_assert(moves.size() == 4, "Promotion captures are captures");
+    for (const Move move : moves)
+        test_assert(move.is_capture() && move.is_promotion(), "Move is a capture and a promotion");
+
+    board.load_fen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+    board.generate_captures(moves);
+    test_assert(moves.size() == 1 && moves[0].is_en_passant() && moves[0].is_capture(), "En passant is a capture");
+
+    board.load_fen("k7/4P3/8/8/8/8/8/7K w - - 0 1");
+    board.generate_captures(moves);
+    test_assert(moves.empty(), "Quiet promotions are not captures");
+    MoveGenerator::generate_tactical_moves(board, moves);
+    test_assert(moves.size() == 4, "Quiet promotions are tactical moves");
+}
+
+// ============================================================================
+// Test: Repetition
+// ============================================================================
+
+void test_repetition() {
+    std::cout << "\n=== Testing Repetition ===" << std::endl;
+
+    Board board;
+    const auto shuffle = [&] {
+        board.make_move(Move(Square::G1, Square::F3));
+        board.make_move(Move(Square::G8, Square::F6));
+        board.make_move(Move(Square::F3, Square::G1));
+        board.make_move(Move(Square::F6, Square::G8));
+    };
+    shuffle();
+    test_assert(board.position_repetitions() == 1, "Position occurred once before");
+    test_assert(!board.is_threefold_repetition(), "Second occurrence is not a draw");
+    shuffle();
+    test_assert(board.is_threefold_repetition(), "Third occurrence is a draw");
+    test_assert(board.game_result() == 0.5, "Threefold repetition is scored as a draw");
+
+    // A double push that nobody can capture does not make the position different.
+    Board pushed, loaded;
+    pushed.make_move(Move(Square::E2, Square::E4));
+    loaded.load_fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1");
+    test_assert(pushed.zobrist_hash() == loaded.zobrist_hash(), "Unusable en passant square is not hashed");
+
+    pushed.load_fen("4k3/8/8/8/8/8/8/1R2K3 w - - 0 1");
+    loaded.load_fen("4k3/8/8/8/8/8/8/2R1K3 w - - 0 1");
+    test_assert(pushed.zobrist_hash() != loaded.zobrist_hash(), "Hash depends on the square");
+}
+
+// ============================================================================
+// Test: FEN Errors
+// ============================================================================
+
+void test_fen_errors() {
+    std::cout << "\n=== Testing FEN Errors ===" << std::endl;
+
+    const std::pair<const char*, const char*> bad[] = {
+        {"", "empty string"},
+        {"4k3/8/8/8/8/8/8/4K3 w - -", "missing clocks"},
+        {"4k3/8/8/8/8/8/8/4K3 w - - 0 1 x", "extra field"},
+        {"4k3/8 w - - 0 1", "missing ranks"},
+        {"4k3/8/8/8/8/8/8/8/4K3 w - - 0 1", "too many ranks"},
+        {"4k3/9/8/8/8/8/8/4K3 w - - 0 1", "rank too long"},
+        {"4k3/7/8/8/8/8/8/4K3 w - - 0 1", "rank too short"},
+        {"4k3/8/8/8/8/8/8/4K2x w - - 0 1", "unknown piece"},
+        {"8/8/8/8/8/8/8/4K3 w - - 0 1", "missing king"},
+        {"4k3/8/8/8/8/8/8/K3K3 w - - 0 1", "two white kings"},
+        {"4k2P/8/8/8/8/8/8/4K3 w - - 0 1", "pawn on the last rank"},
+        {"4k3/8/8/8/8/8/8/4K3 x - - 0 1", "bad side to move"},
+        {"4k3/8/8/8/8/8/8/4K3 w X - 0 1", "bad castling letter"},
+        {"4k3/8/8/8/8/8/8/4K3 w K - 0 1", "castling right without a rook"},
+        {"4k3/8/8/8/8/8/8/4K3 w - e9 0 1", "bad en passant square"},
+        {"4k3/8/8/8/8/8/8/4K3 w - e6 0 1", "en passant without a pawn"},
+        {"4k3/8/8/8/8/8/8/4K3 w - - -1 1", "negative halfmove clock"},
+        {"4k3/8/8/8/8/8/8/4K3 w - - 0 0", "fullmove number zero"},
+        {"4k3/8/8/8/8/8/8/4K3 w - - 0 1x", "trailing characters in a number"},
+        {"4k3/4R3/8/8/8/8/8/4K3 w - - 0 1", "side not to move in check"},
+    };
+
+    Board board;
+    board.make_move(Move(Square::E2, Square::E4));
+    const std::string before = board.to_fen();
+    for (const auto& [fen, what] : bad)
+        test_throws<std::invalid_argument>([&] { board.load_fen(fen); }, std::string("Rejects ") + what);
+    test_assert(board.to_fen() == before, "Failed load leaves the position unchanged");
+    test_assert(board.move_history().size() == 1, "Failed load leaves the history unchanged");
+
+    board.load_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
+    test_assert(board.move_history().empty(), "Loading clears the history");
+}
+
+// ============================================================================
+// Test: Moves and Helpers
+// ============================================================================
+
+void test_moves() {
+    std::cout << "\n=== Testing Moves ===" << std::endl;
+
+    test_assert(Move(Square::E2, Square::E4).to_uci() == "e2e4", "UCI of a plain move");
+    test_assert(Move(Square::E7, Square::E8, MoveFlag::PROMOTION, PieceType::KNIGHT).to_uci() == "e7e8n",
+                "UCI of a promotion");
+    test_assert(Move::from_uci("e2e4") == Move(Square::E2, Square::E4), "Parses a plain move");
+    test_assert(Move::from_uci("a2a1q").promotion() == PieceType::QUEEN, "Parses a promotion");
+    for (const char* text : {"", "e2", "e2e9", "e2e4e5", "e7e8k", "e7e8Q", "0000"})
+        test_throws<std::invalid_argument>([&] { (void)Move::from_uci(text); }, std::string("Rejects UCI '") + text + "'");
+
+    Board board;
+    board.load_fen("3rk3/4P3/8/8/8/8/8/4K3 w - - 0 1");
+    board.make_move(Move::from_uci("e7d8q"));
+    test_assert(board.piece_at(Square::D8) == Piece::WHITE_QUEEN, "UCI promotion capture can be played");
+
+    test_throws<std::invalid_argument>([] { (void)Move(Square::INVALID, Square::E4); }, "Move needs real squares");
+    test_assert(board.piece_at(Square::INVALID) == Piece::NONE, "No piece on the invalid square");
+    test_assert(board.pieces_of_type(Color::WHITE, PieceType::NONE).empty(), "No pieces of type NONE");
+    test_assert(get_piece_type(Piece::NONE) == PieceType::NONE, "Type of no piece is NONE");
+}
+
+// ============================================================================
 // Main Test Runner
 // ============================================================================
 
@@ -533,9 +795,18 @@ int main() {
         test_en_passant();
         test_move_history();
         test_zobrist_hash();
-        // test_position_validation(); // TODO: Implement position validation logic before enabling this test
+        test_position_validation();
         test_game_result();
         test_display();
+        test_construction();
+        test_legality();
+        test_pawn_checks();
+        test_castling_rights();
+        test_counters();
+        test_capture_generation();
+        test_repetition();
+        test_fen_errors();
+        test_moves();
         
         std::cout << "\n╔════════════════════════════════════════╗" << std::endl;
         std::cout << "║          ✓ ALL TESTS PASSED            ║" << std::endl;

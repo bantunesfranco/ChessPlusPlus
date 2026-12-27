@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cstdint>
+
+#include "chess/Move.hpp"
+#include "chess/types.hpp"
+#include "internal/Bitboard.hpp"
+
+namespace chess::internal {
+
+    // Castling rights bitmask
+    inline constexpr uint8_t WHITE_KINGSIDE = 1;
+    inline constexpr uint8_t WHITE_QUEENSIDE = 2;
+    inline constexpr uint8_t BLACK_KINGSIDE = 4;
+    inline constexpr uint8_t BLACK_QUEENSIDE = 8;
+
+    /// Everything about a position except how it was reached. Cheap to copy, so a
+    /// move is undone by going back to a copy made before it.
+    struct Position {
+        // 12 bitboards: 6 piece types × 2 colors
+        Bitboard pieces[2][6]{};    // [color][piece_type]
+
+        // Convenience bitboards
+        Bitboard occupancy[2]{};    // All pieces per color
+        Bitboard occupancy_all = 0; // All pieces on board
+
+        // Game state
+        Color side_to_move = Color::WHITE;
+        uint8_t castle_rights = 0;
+        Square en_passant_square = Square::INVALID;  // Set after every double push
+        uint16_t halfmove_clock = 0;    // For 50-move rule
+        uint32_t fullmove_number = 1;   // Starting at 1, increments after black move
+
+        // Equal for positions with the same pieces, side to move, castling rights and
+        // en passant captures
+        Hash zobrist_hash = 0;
+    };
+
+    [[nodiscard]] Position starting_position();
+
+    [[nodiscard]] Piece piece_at(const Position& pos, Square sq);
+
+    /// Add a piece to an empty square, keeping occupancy and hash up to date
+    void put_piece(Position& pos, Piece piece, Square sq);
+
+    /// Hash of castling rights, en passant and side to move (everything but pieces)
+    [[nodiscard]] Hash state_hash(const Position& pos);
+
+    [[nodiscard]] Bitboard attackers(const Position& pos, Square sq, Color by);
+    [[nodiscard]] bool is_in_check(const Position& pos, Color color);
+
+    /// Play a move from generate_pseudo_legal_moves
+    void apply_move(Position& pos, Move move);
+
+    /// Moves that follow the rules for the piece but may leave the king in check
+    void generate_pseudo_legal_moves(const Position& pos, MoveList& moves);
+    void generate_legal_moves(const Position& pos, MoveList& moves);
+
+    /// Does this pseudo-legal move keep the king out of check?
+    [[nodiscard]] bool keeps_king_safe(const Position& pos, Move move);
+
+}  // namespace chess::internal

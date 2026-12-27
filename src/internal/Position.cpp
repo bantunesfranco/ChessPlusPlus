@@ -1,0 +1,230 @@
+#include "internal/Position.hpp"
+
+#include <array>
+
+#include "internal/ZobristHasher.hpp"
+
+namespace chess::internal {
+
+    namespace {
+
+        void toggle_piece(Position& pos, const Color color, const PieceType type, const Square sq) {
+            toggle_bit(pos.pieces[(int)color][(int)type], sq);
+            toggle_bit(pos.occupancy[(int)color], sq);
+            toggle_bit(pos.occupancy_all, sq);
+            pos.zobrist_hash ^= zobrist().piece(make_piece(color, type), sq);
+        }
+
+        /// Castling rights that survive a move from or to a square
+        constexpr std::array<uint8_t, 64> KEPT_RIGHTS = [] {
+            std::array<uint8_t, 64> kept{};
+            kept.fill(0b1111);
+            kept[(int)Square::E1] = BLACK_KINGSIDE | BLACK_QUEENSIDE;
+            kept[(int)Square::H1] = 0b1111 & ~WHITE_KINGSIDE;
+            kept[(int)Square::A1] = 0b1111 & ~WHITE_QUEENSIDE;
+            kept[(int)Square::E8] = WHITE_KINGSIDE | WHITE_QUEENSIDE;
+            kept[(int)Square::H8] = 0b1111 & ~BLACK_KINGSIDE;
+            kept[(int)Square::A8] = 0b1111 & ~BLACK_QUEENSIDE;
+            return kept;
+        }();
+
+        /// The square of a pawn that was, or would be, captured en passant
+        Square en_passant_victim(const Square target, const Color capturer) {
+            return Square((int)target + (capturer == Color::WHITE ? -8 : 8));
+        }
+
+        void add_moves(const Position& pos, const Square from, Bitboard targets, MoveList& moves) {
+            targets &= ~pos.occupancy[(int)pos.side_to_move];
+            while (targets) {
+                const auto to = (Square)pop_lsb(targets);
+                moves.add(Move(from, to, get_bit(pos.occupancy_all, to) ? MoveFlag::CAPTURE : MoveFlag::NORMAL));
+            }
+        }
+
+        void add_pawn_move(const Square from, const Square to, const bool capture, MoveList& moves) {
+            if (const int rank = square_rank(to); rank == 0 || rank == 7) {
+                const MoveFlag flag = capture ? MoveFlag::CAPTURE_PROMOTION : MoveFlag::PROMOTION;
+                for (const PieceType type : {PieceType::QUEEN, PieceType::ROOK, PieceType::BISHOP, PieceType::KNIGHT})
+                    moves.add(Move(from, to, flag, type));
+            } else {
+                moves.add(Move(from, to, capture ? MoveFlag::CAPTURE : MoveFlag::NORMAL));
+            }
+        }
+
+        void generate_pawn_moves(const Position& pos, MoveList& moves) {
+            const Color us = pos.side_to_move;
+            const int direction = us == Color::WHITE ? 8 : -8;
+            const int start_rank = us == Color::WHITE ? 1 : 6;
+
+            Bitboard pawns = pos.pieces[(int)us][(int)PieceType::PAWN];
+            while (pawns) {
+                const int sq = pop_lsb(pawns);
+                const auto from = (Square)sq;
+
+                // Pawns never stand on the last rank, so there is always a square ahead
+                if (const auto to = (Square)(sq + direction); !get_bit(pos.occupancy_all, to)) {
+                    add_pawn_move(from, to, false, moves);
+                    if (const auto double_to = (Square)(sq + 2 * direction);
+                        square_rank(from) == start_rank && !get_bit(pos.occupancy_all, double_to))
+                        moves.add(Move(from, double_to));
+                }
+
+                const Bitboard attacks = PAWN_ATTACKS[(int)us][sq];
+                Bitboard captures = attacks & pos.occupancy[(int)opposite(us)];
+                while (captures) add_pawn_move(from, (Square)pop_lsb(captures), true, moves);
+
+                if (pos.en_passant_square != Square::INVALID && get_bit(attacks, pos.en_passant_square))
+                    moves.add(Move(from, pos.en_passant_square, MoveFlag::EN_PASSANT));
+            }
+        }
+
+        void generate_castling_moves(const Position& pos, MoveList& moves) {
+            const Color us = pos.side_to_move;
+            const Color them = opposite(us);
+            const int king = (int)(us == Color::WHITE ? Square::E1 : Square::E8);
+            const auto safe = [&](const int sq) { return !attackers(pos, (Square)sq, them); };
+
+            // Having the right means that the king and rook are still in place
+            if (pos.castle_rights & (us == Color::WHITE ? WHITE_KINGSIDE : BLACK_KINGSIDE)) {
+                const Bitboard between = 0b11ULL << (king + 1);
+                if (!(pos.occupancy_all & between) && safe(king) && safe(king + 1) && safe(king + 2))
+                    moves.add(Move((Square)king, (Square)(king + 2), MoveFlag::CASTLING));
+            }
+            if (pos.castle_rights & (us == Color::WHITE ? WHITE_QUEENSIDE : BLACK_QUEENSIDE)) {
+                const Bitboard between = 0b111ULL << (king - 3);
+                if (!(pos.occupancy_all & between) && safe(king) && safe(king - 1) && safe(king - 2))
+                    moves.add(Move((Square)king, (Square)(king - 2), MoveFlag::CASTLING));
+            }
+        }
+
+    }  // namespace
+
+    Position starting_position() {
+        init_attacks();
+        Position pos;
+        constexpr PieceType back_rank[] = {
+            PieceType::ROOK, PieceType::KNIGHT, PieceType::BISHOP, PieceType::QUEEN,
+            PieceType::KING, PieceType::BISHOP, PieceType::KNIGHT, PieceType::ROOK};
+        for (int file = 0; file < 8; ++file) {
+            put_piece(pos, make_piece(Color::WHITE, back_rank[file]), make_square(file, 0));
+            put_piece(pos, Piece::WHITE_PAWN, make_square(file, 1));
+            put_piece(pos, Piece::BLACK_PAWN, make_square(file, 6));
+            put_piece(pos, make_piece(Color::BLACK, back_rank[file]), make_square(file, 7));
+        }
+        pos.castle_rights = 0b1111;
+        pos.zobrist_hash ^= state_hash(pos);
+        return pos;
+    }
+
+    Piece piece_at(const Position& pos, const Square sq) {
+        if (!get_bit(pos.occupancy_all, sq)) return Piece::NONE;
+        const Color color = get_bit(pos.occupancy[(int)Color::WHITE], sq) ? Color::WHITE : Color::BLACK;
+        int type = 0;
+        while (!get_bit(pos.pieces[(int)color][type], sq)) ++type;
+        return make_piece(color, (PieceType)type);
+    }
+
+    void put_piece(Position& pos, const Piece piece, const Square sq) {
+        toggle_piece(pos, get_piece_color(piece), get_piece_type(piece), sq);
+    }
+
+    Hash state_hash(const Position& pos) {
+        Hash hash = zobrist().castling(pos.castle_rights);
+        if (pos.side_to_move == Color::BLACK) hash ^= zobrist().black_to_move();
+
+        // Only count the en passant square if a pawn stands ready to use it. Otherwise
+        // the position is the same as one reached without a double push.
+        if (const Square ep = pos.en_passant_square; ep != Square::INVALID) {
+            const Color us = pos.side_to_move;
+            if (PAWN_ATTACKS[(int)opposite(us)][(int)ep] & pos.pieces[(int)us][(int)PieceType::PAWN])
+                hash ^= zobrist().en_passant(ep);
+        }
+        return hash;
+    }
+
+    Bitboard attackers(const Position& pos, const Square sq, const Color by) {
+        const auto& pieces = pos.pieces[(int)by];
+        const Bitboard queens = pieces[(int)PieceType::QUEEN];
+        // Look from the square outwards. A pawn attacks it from where an opposing pawn
+        // on the square would attack.
+        return (PAWN_ATTACKS[(int)opposite(by)][(int)sq] & pieces[(int)PieceType::PAWN])
+             | (KNIGHT_ATTACKS[(int)sq] & pieces[(int)PieceType::KNIGHT])
+             | (KING_ATTACKS[(int)sq] & pieces[(int)PieceType::KING])
+             | (bishop_attacks(sq, pos.occupancy_all) & (pieces[(int)PieceType::BISHOP] | queens))
+             | (rook_attacks(sq, pos.occupancy_all) & (pieces[(int)PieceType::ROOK] | queens));
+    }
+
+    bool is_in_check(const Position& pos, const Color color) {
+        const auto king = (Square)lsb(pos.pieces[(int)color][(int)PieceType::KING]);
+        return attackers(pos, king, opposite(color)) != 0;
+    }
+
+    void apply_move(Position& pos, const Move move) {
+        const Square from = move.from();
+        const Square to = move.to();
+        const Color us = pos.side_to_move;
+        const Color them = opposite(us);
+        const PieceType type = get_piece_type(piece_at(pos, from));
+
+        pos.zobrist_hash ^= state_hash(pos);
+
+        if (move.is_capture()) {
+            const Square victim = move.is_en_passant() ? en_passant_victim(to, us) : to;
+            toggle_piece(pos, them, get_piece_type(piece_at(pos, victim)), victim);
+        }
+        toggle_piece(pos, us, type, from);
+        toggle_piece(pos, us, move.is_promotion() ? move.promotion() : type, to);
+
+        if (move.is_castling()) {
+            const bool kingside = square_file(to) == 6;
+            const int rank = square_rank(to);
+            toggle_piece(pos, us, PieceType::ROOK, make_square(kingside ? 7 : 0, rank));
+            toggle_piece(pos, us, PieceType::ROOK, make_square(kingside ? 5 : 3, rank));
+        }
+
+        pos.castle_rights &= KEPT_RIGHTS[(int)from] & KEPT_RIGHTS[(int)to];
+        const bool double_push = type == PieceType::PAWN && std::abs((int)to - (int)from) == 16;
+        pos.en_passant_square = double_push ? en_passant_victim(to, us) : Square::INVALID;
+        pos.halfmove_clock = type == PieceType::PAWN || move.is_capture() ? 0 : pos.halfmove_clock + 1;
+        if (us == Color::BLACK) ++pos.fullmove_number;
+        pos.side_to_move = them;
+
+        pos.zobrist_hash ^= state_hash(pos);
+    }
+
+    void generate_pseudo_legal_moves(const Position& pos, MoveList& moves) {
+        moves.clear();
+        generate_pawn_moves(pos, moves);
+
+        const auto& pieces = pos.pieces[(int)pos.side_to_move];
+        const auto generate = [&](const PieceType type, const auto& attacks) {
+            Bitboard bb = pieces[(int)type];
+            while (bb) {
+                const auto from = (Square)pop_lsb(bb);
+                add_moves(pos, from, attacks(from), moves);
+            }
+        };
+        generate(PieceType::KNIGHT, [](const Square sq) { return KNIGHT_ATTACKS[(int)sq]; });
+        generate(PieceType::BISHOP, [&](const Square sq) { return bishop_attacks(sq, pos.occupancy_all); });
+        generate(PieceType::ROOK, [&](const Square sq) { return rook_attacks(sq, pos.occupancy_all); });
+        generate(PieceType::QUEEN, [&](const Square sq) { return queen_attacks(sq, pos.occupancy_all); });
+        generate(PieceType::KING, [](const Square sq) { return KING_ATTACKS[(int)sq]; });
+        generate_castling_moves(pos, moves);
+    }
+
+    bool keeps_king_safe(const Position& pos, const Move move) {
+        Position next = pos;
+        apply_move(next, move);
+        return !is_in_check(next, pos.side_to_move);
+    }
+
+    void generate_legal_moves(const Position& pos, MoveList& moves) {
+        MoveList pseudo_legal;
+        generate_pseudo_legal_moves(pos, pseudo_legal);
+
+        moves.clear();
+        for (const Move move : pseudo_legal)
+            if (keeps_king_safe(pos, move)) moves.add(move);
+    }
+
+}  // namespace chess::internal

@@ -18,7 +18,8 @@ namespace chess {
 
         /// Generate only captures and promotions
         static void generate_tactical_moves(const Board& board, MoveList& moves) {
-            board.generate_captures(moves);
+            board.generate_moves(moves);
+            filter_moves(moves, [](const Move move) { return move.is_capture() || move.is_promotion(); });
         }
 
         /// Check if a specific move is legal

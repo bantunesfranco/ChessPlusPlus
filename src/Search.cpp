@@ -1,75 +1,116 @@
 #include "chess/Search.hpp"
-#include "chess/ZobristHasher.hpp"
-#include "chess/TranspositionTable.hpp"
-#include "chess/Eval.hpp"
+
 #include <algorithm>
-#include <cstring>
-#include <iostream>
-#include <ranges>
+#include <array>
+#include <atomic>
+#include <stdexcept>
+#include <string>
 
 #include "chess/PieceSquareTables.hpp"
-#include "chess/internal/Bitboard.hpp"
+#include "internal/BoardImpl.hpp"
+#include "internal/Evaluation.hpp"
+#include "internal/Position.hpp"
+#include "internal/TranspositionTable.hpp"
 
 namespace chess {
+
+using internal::Bound;
+using internal::Position;
+using internal::TTEntry;
 
 // ============================================================================
 // Internal Search Helpers (Private to Search.cpp)
 // ============================================================================
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr Score INFINITE_SCORE = CHECKMATE + 1;
+
+// Longest line searched, including captures and checks beyond the nominal depth.
+// is_mate() recognises mates up to 100 plies away, so this must not be larger.
+constexpr int MAX_PLY = 100;
+static_assert(MAX_DEPTH < MAX_PLY);
+
+// Move ordering: hash move, captures and promotions, killers, then history
+constexpr int TT_MOVE_SCORE = 1'000'000;
+constexpr int TACTICAL_SCORE = 500'000;
+constexpr int KILLER_SCORE = 90'000;
+constexpr int MAX_HISTORY_SCORE = 80'000;
 
 class HistoryHeuristic {
 private:
     std::array<std::array<int, 64>, 64> history{};
 
 public:
-    void store(const Square from, const Square to, const Depth d) {
-        history[(int)from][(int)to] += d * d;
+    void store(const Move m, const int depth) {
+        int& score = history[(int)m.from()][(int)m.to()];
+        score = std::min(score + depth * depth, MAX_HISTORY_SCORE);
     }
 
-    [[nodiscard]] int get_score(const Square from, const Square to) const {
-        return history[(int)from][(int)to];
-    }
-
-    void clear() {
-        for (auto& row : history) row.fill(0);
+    [[nodiscard]] int get_score(const Move m) const {
+        return history[(int)m.from()][(int)m.to()];
     }
 };
 
+/// Quiet moves that recently caused a cutoff at the same distance from the root
 class KillerMoves {
 private:
-    static constexpr int MAX_DEPTH = 32;
-    std::array<std::array<Move, 2>, MAX_DEPTH> killers;
+    std::array<std::array<Move, 2>, MAX_PLY> killers{};
 
 public:
-    KillerMoves() { clear(); }
-
-    void store(const Depth d, const Move m) {
-        if (d < MAX_DEPTH && killers[d][0] != m) {
-            killers[d][1] = killers[d][0];
-            killers[d][0] = m;
-        }
+    void store(const int ply, const Move m) {
+        if (killers[ply][0] == m) return;
+        killers[ply][1] = killers[ply][0];
+        killers[ply][0] = m;
     }
 
-    [[nodiscard]] bool is_killer(const Depth d, const Move m) const {
-        if (d >= MAX_DEPTH) return false;
-        return killers[d][0] == m || killers[d][1] == m;
-    }
-
-    void clear() {
-        for (auto& row : killers) row.fill(Move());
+    [[nodiscard]] bool is_killer(const int ply, const Move m) const {
+        return killers[ply][0] == m || killers[ply][1] == m;
     }
 };
 
-struct SearchStats {
-    uint64_t nodes = 0;
-    uint64_t tt_hits = 0;
-    uint64_t cutoffs = 0;
-    std::chrono::high_resolution_clock::time_point start_time;
+/// The best line found from each ply
+class PrincipalVariation {
+private:
+    std::array<std::array<Move, MAX_PLY + 1>, MAX_PLY + 1> lines;
+    std::array<int, MAX_PLY + 1> lengths{};
 
-    [[nodiscard]] double elapsed_seconds() const {
-        const auto now = std::chrono::high_resolution_clock::now();
-        return std::chrono::duration<double>(now - start_time).count();
+public:
+    void clear(const int ply) { lengths[ply] = 0; }
+
+    /// Best line at this ply = the move, then the best line of the next ply
+    void update(const int ply, const Move m) {
+        const int rest = std::min(lengths[ply + 1], MAX_PLY);
+        lines[ply][0] = m;
+        std::copy_n(lines[ply + 1].begin(), rest, lines[ply].begin() + 1);
+        lengths[ply] = rest + 1;
+    }
+
+    [[nodiscard]] std::vector<Move> root_line() const {
+        return {lines[0].begin(), lines[0].begin() + lengths[0]};
     }
 };
+
+// Mate scores count plies from the root. The table stores them counted from the
+// position itself, because the same position can occur at different plies.
+Score score_to_tt(const Score score, const int ply) {
+    if (!is_mate(score)) return score;
+    return score > 0 ? score + ply : score - ply;
+}
+
+Score score_from_tt(const Score score, const int ply) {
+    if (!is_mate(score)) return score;
+    return score > 0 ? score - ply : score + ply;
+}
+
+struct RootMove {
+    Move move;
+    Score score = 0;
+};
+
+}  // namespace
 
 // ============================================================================
 // Engine::Impl
@@ -78,225 +119,235 @@ struct SearchStats {
 class Engine::Impl {
 public:
     SearchConfig config;
-    HistoryHeuristic history;
-    KillerMoves killers;
-    TranspositionTable ttable;
+    std::function<void(int, uint64_t)> progress_callback;
+    internal::TranspositionTable ttable;
     PieceSquareTables pst;
-    Evaluator evaluator;
+    std::atomic<bool> stop_requested = false;
 
-    SearchStats stats{};
-    bool stop_requested = false;
+    explicit Impl(const SearchConfig& cfg) : config(cfg), ttable(cfg.tt_size_mb) {}
 
-    Impl();
-    explicit Impl(const SearchConfig& cfg);
+    /// Search until a limit is reached. With score_all_moves, root_moves gets the
+    /// exact score of every legal move; otherwise only the best move's is exact.
+    SearchResult search(const Board& board, const SearchLimits& limits, bool score_all_moves,
+                        std::vector<RootMove>& root_moves);
 
-    SearchResult search_iterative(Board& board, std::chrono::milliseconds time_limit);
-    SearchResult search_fixed_depth(Board& board, Depth max_depth);
-
-    Score negamax(Board& board, Depth depth, Score alpha, Score beta);
-    Score quiescence(Board& board, Score alpha, Score beta);
-    Score evaluate(const Board& board);
-
-    void order_moves(MoveList& moves, const Board& board, Move ttmove) const;
+    void order_moves(MoveList& moves, const Position& pos, Move ttmove, int ply) const;
 
 private:
-    Move best_move_at_depth = Move();
+    // State of the current search
+    HistoryHeuristic history;
+    KillerMoves killers;
+    PrincipalVariation pv;
+    std::vector<Hash> path;      // hashes of the game so far and the line being searched
+    size_t root_index = 0;       // where the searched line starts in path
+    uint64_t nodes = 0;
+    bool aborted = false;
+    std::stop_token stop_token;
+    std::optional<Clock::time_point> deadline;  // only set once depth 1 is complete
 
-    [[nodiscard]] int move_score(const Move& move, const Board& board, Move ttmove, Depth depth) const;
+    bool should_abort();
+    bool is_repetition(const Position& pos) const;
+    bool search_root(const Position& root, int depth, bool score_all_moves, std::vector<RootMove>& root_moves);
+    Score search_child(const Position& pos, Move move, int depth, Score alpha, Score beta, int ply);
+    Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply);
+    Score quiescence(const Position& pos, Score alpha, Score beta, int ply);
+    int move_score(Move move, const Position& pos, Move ttmove, int ply) const;
 };
-
-// ============================================================================
-// Engine::Impl Implementation
-// ============================================================================
-
-Engine::Impl::Impl() : ttable(config.tt_size_mb), evaluator(pst) {}
-
-Engine::Impl::Impl(const SearchConfig& cfg) : config(cfg) , ttable(cfg.tt_size_mb), evaluator(pst) {}
 
 // ============================================================================
 // Move Ordering - Critical for Alpha-Beta Efficiency
 // ============================================================================
 
-void Engine::Impl::order_moves(MoveList& moves, const Board& board, const Move ttmove) const {
-    // Score moves for ordering
-    std::vector<std::pair<int, Move>> scored;
-    scored.reserve(moves.size());
+void Engine::Impl::order_moves(MoveList& moves, const Position& pos, const Move ttmove, const int ply) const {
+    std::array<std::pair<int, Move>, 256> scored;
+    const size_t count = moves.size();
+    for (size_t i = 0; i < count; ++i)
+        scored[i] = {move_score(moves[i], pos, ttmove, ply), moves[i]};
 
-    for (auto& move : moves) {
-        int score = move_score(move, board, ttmove, 0);
-        scored.emplace_back(score, move);
-    }
+    std::sort(scored.begin(), scored.begin() + count,
+              [](const auto& a, const auto& b) { return a.first > b.first; });
 
-    // Sort by score (descending)
-    std::ranges::sort(scored,
-                      [](const auto& a, const auto& b) { return a.first > b.first; });
-
-    // Rebuild moves list in sorted order
     moves.clear();
-    for (const auto& move : scored | std::views::values) {
-        moves.add(move);
-    }
+    for (size_t i = 0; i < count; ++i) moves.add(scored[i].second);
 }
 
-int Engine::Impl::move_score(const Move& move, const Board& board, const Move ttmove, const Depth depth) const {
-    // Transposition table move - highest priority
-    if (move == ttmove) return 1000000;
+int Engine::Impl::move_score(const Move move, const Position& pos, const Move ttmove, const int ply) const {
+    if (move == ttmove) return TT_MOVE_SCORE;
 
-    // Captures - MVV/LVA scoring
-    if (move.flag() == MoveFlag::CAPTURE) {
-        const Piece victim = board.piece_at(move.to());
-        const Piece attacker = board.piece_at(move.from());
-
-        const int victim_value = PIECE_VALUES[(int)get_piece_type(victim)];
-        const int attacker_value = PIECE_VALUES[(int)get_piece_type(attacker)];
-
-        return 500000 + (victim_value * 10 - attacker_value);
+    if (move.is_capture() || move.is_promotion()) {
+        // MVV/LVA: most valuable victim first, then least valuable attacker
+        int score = TACTICAL_SCORE;
+        if (move.is_capture()) {
+            const PieceType victim = move.is_en_passant() ? PieceType::PAWN
+                                                          : get_piece_type(internal::piece_at(pos, move.to()));
+            const PieceType attacker = get_piece_type(internal::piece_at(pos, move.from()));
+            score += PIECE_VALUES[(int)victim] * 10 - PIECE_VALUES[(int)attacker];
+        }
+        if (move.is_promotion()) score += PIECE_VALUES[(int)move.promotion()] * 10;
+        return score;
     }
 
-    // Killer moves
-    if (killers.is_killer(depth, move)) return 90000;
+    if (killers.is_killer(ply, move)) return KILLER_SCORE;
+    return history.get_score(move);
+}
 
-    // Quiet moves - history heuristic
-    return history.get_score(move.from(), move.to());
+// ============================================================================
+// Search Control
+// ============================================================================
+
+bool Engine::Impl::should_abort() {
+    if (aborted) return true;
+    if (stop_requested.load(std::memory_order_relaxed) || stop_token.stop_requested())
+        aborted = true;
+    else if (deadline && nodes % 1024 == 0 && Clock::now() >= *deadline)
+        aborted = true;
+    return aborted;
+}
+
+/// Within the searched line, one repetition is enough to call a draw: if it was
+/// good to repeat once, it will be again. Positions from before the search need a
+/// real threefold repetition.
+bool Engine::Impl::is_repetition(const Position& pos) const {
+    const size_t current = path.size() - 1;
+    int earlier = 0;
+    // Same side to move, and no captures or pawn moves in between
+    for (size_t back = 4; back <= pos.halfmove_clock && back <= current; back += 2) {
+        if (path[current - back] != pos.zobrist_hash) continue;
+        if (current - back >= root_index || ++earlier == 2) return true;
+    }
+    return false;
 }
 
 // ============================================================================
 // Quiescence Search - Handle Tactical Positions
 // ============================================================================
 
-Score Engine::Impl::quiescence(Board& board, Score alpha, const Score beta) {
-    if (stop_requested) return 0;
+Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score beta, const int ply) {
+    pv.clear(ply);
+    if (should_abort()) return 0;
+    ++nodes;
+    if (ply >= MAX_PLY) return internal::evaluate(pos, pst);
 
-    stats.nodes++;
+    MoveList moves;
+    internal::generate_legal_moves(pos, moves);
+    const bool in_check = internal::is_in_check(pos, pos.side_to_move);
+    if (moves.empty()) return in_check ? -(CHECKMATE - ply) : STALEMATE;
 
-    // Check terminal states
-    if (board.is_checkmate())
-        return board.side_to_move() == Color::WHITE ? -CHECKMATE : CHECKMATE;
-
-    if (board.is_stalemate())
-        return STALEMATE;
-
-    // Stand-pat: position value without any moves
-    const Score stand_pat = evaluate(board);
-
-    if (stand_pat >= beta)
-        return beta;  // Pruning
-
-    if (alpha < stand_pat)
-        alpha = stand_pat;
-
-    // Only generate capture moves in quiescence
-    MoveList captures;
-    board.generate_captures(captures);
-
-    // Try each capture
-    for (const auto capture : captures) {
-        board.make_move(capture);
-
-        const Score score = -quiescence(board, -beta, -alpha);
-        board.undo_move();
-
-        if (score >= beta) {
-            return beta;
-        }
-        if (score > alpha) {
-            alpha = score;
-        }
+    Score best_score = -INFINITE_SCORE;
+    if (!in_check) {
+        // Stand-pat: the side to move can usually do at least as well as doing nothing
+        best_score = internal::evaluate(pos, pst);
+        if (best_score >= beta) return best_score;
+        alpha = std::max(alpha, best_score);
     }
 
-    return alpha;
+    if (config.use_move_ordering) order_moves(moves, pos, Move(), ply);
+
+    for (const Move move : moves) {
+        // In check every reply matters, otherwise only captures and promotions
+        if (!in_check && !move.is_capture() && !move.is_promotion()) continue;
+
+        Position next = pos;
+        internal::apply_move(next, move);
+        const Score score = -quiescence(next, -beta, -alpha, ply + 1);
+        if (aborted) return 0;
+
+        best_score = std::max(best_score, score);
+        alpha = std::max(alpha, score);
+        if (alpha >= beta) break;
+    }
+    return best_score;
 }
 
 // ============================================================================
 // Main Search - Negamax with Alpha-Beta Pruning
 // ============================================================================
 
-Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, const Score beta) {
-    if (stop_requested) return 0;
+/// Score of a move, from the perspective of the side playing it
+Score Engine::Impl::search_child(const Position& pos, const Move move, const int depth,
+                                 const Score alpha, const Score beta, const int ply) {
+    Position next = pos;
+    internal::apply_move(next, move);
+    path.push_back(next.zobrist_hash);
+    const Score score = -negamax(next, depth - 1, -beta, -alpha, ply + 1);
+    path.pop_back();
+    return score;
+}
 
-    // Transposition table lookup
-    const auto tt_entry = ttable.lookup(board.zobrist_hash(), depth);
-    if (tt_entry && tt_entry->depth >= depth) {
-        stats.tt_hits++;
-        return tt_entry->score;
+Score Engine::Impl::negamax(const Position& pos, const int depth, Score alpha, const Score beta, const int ply) {
+    pv.clear(ply);
+    if (should_abort()) return 0;
+    if (is_repetition(pos)) return 0;
+
+    if (depth == 0 && config.use_quiescence_search && pos.halfmove_clock < 100)
+        return quiescence(pos, alpha, beta, ply);
+    ++nodes;
+
+    // Transposition table lookup. Positions with an open window are searched anyway,
+    // because cutting them off would lose the rest of the principal variation.
+    const bool use_tt = config.use_transposition_table && depth > 0 && pos.halfmove_clock < 100;
+    Move ttmove;
+    if (use_tt) {
+        if (const TTEntry* entry = ttable.lookup(pos.zobrist_hash)) {
+            ttmove = entry->best_move;
+            const Score score = score_from_tt(entry->score, ply);
+            const bool open_window = beta - alpha > 1;
+            if (!open_window && entry->depth >= depth &&
+                (entry->bound == Bound::EXACT ||
+                 (entry->bound == Bound::LOWER && score >= beta) ||
+                 (entry->bound == Bound::UPPER && score <= alpha)))
+                return score;
+        }
     }
 
-    stats.nodes++;
-
-    // Terminal states
-    if (board.is_checkmate())
-        return -CHECKMATE;
-
-    if (board.is_stalemate() || board.is_50_move_draw())
-        return 0;
-
-    // Depth limit - enter quiescence search
-    if (depth == 0) {
-        if (config.use_quiescence_search)
-            return quiescence(board, alpha, beta);
-        return evaluate(board);
-    }
-
-    // Generate moves
     MoveList moves;
-    board.generate_moves(moves);
+    internal::generate_legal_moves(pos, moves);
+    if (moves.empty())
+        return internal::is_in_check(pos, pos.side_to_move) ? -(CHECKMATE - ply) : STALEMATE;
+    if (pos.halfmove_clock >= 100) return 0;
+    if (depth == 0) return internal::evaluate(pos, pst);
 
-    assert(!moves.empty());  // Should have been caught by terminal state checks
+    if (config.use_move_ordering) order_moves(moves, pos, ttmove, ply);
 
-    // Move ordering
-    Move ttmove = tt_entry ? tt_entry->best_move : Move();
-    if (config.use_move_ordering)
-        order_moves(moves, board, ttmove);
-
-    Score best_score = std::numeric_limits<Score>::max();
+    const Score original_alpha = alpha;
+    Score best_score = -INFINITE_SCORE;
     Move best_move = moves[0];
-    int moves_searched = 0;
-    Flag flag = EXACT;
 
-    // Try each move
-    for (const auto& move : moves) {
-        board.make_move(move);
-
-        // Recursively search
-        const Score score = -negamax(board, depth - 1, -beta, -alpha);
-
-        board.undo_move();
-
-        moves_searched++;
+    for (const Move move : moves) {
+        Score score;
+        if (best_score == -INFINITE_SCORE) {
+            score = search_child(pos, move, depth, alpha, beta, ply);
+        } else {
+            // Expect the first move to be best: check cheaply that this one is no
+            // better, and search it properly only if it is.
+            score = search_child(pos, move, depth, alpha, alpha + 1, ply);
+            if (score > alpha && score < beta) score = search_child(pos, move, depth, alpha, beta, ply);
+        }
+        if (aborted) return 0;
 
         if (score > best_score) {
             best_score = score;
             best_move = move;
-            flag = EXACT;
         }
-
-        if (best_score > alpha)
-        {
-            alpha = best_score;
-            flag = LOWER_BOUND;
+        if (score > alpha) {
+            alpha = score;
+            pv.update(ply, move);
         }
-
-        // Beta cutoff
         if (alpha >= beta) {
-            stats.cutoffs++;
-                flag = LOWER_BOUND;
-
-            // Update killer move
-            if (!move.is_capture())
-                killers.store(depth, move);
-
+            if (!move.is_capture() && !move.is_promotion()) {
+                killers.store(ply, move);
+                history.store(move, depth);
+            }
             break;
         }
     }
 
-    // Update history for quiet moves
-    if (!best_move.is_capture() && moves_searched > 0)
-        history.store(best_move.from(), best_move.to(), depth);
-
-    // Store in transposition table
-    if (config.use_transposition_table)
-        ttable.store(board.zobrist_hash(), best_score, depth, flag, best_move);
-
+    if (use_tt) {
+        const Bound bound = best_score >= beta ? Bound::LOWER
+                          : best_score > original_alpha ? Bound::EXACT
+                          : Bound::UPPER;
+        ttable.store({pos.zobrist_hash, score_to_tt(best_score, ply), (int16_t)depth, bound, best_move});
+    }
     return best_score;
 }
 
@@ -304,128 +355,127 @@ Score Engine::Impl::negamax(Board& board, Depth depth, Score alpha, const Score 
 // Iterative Deepening - Progressive Deepening with Time Management
 // ============================================================================
 
-SearchResult Engine::Impl::search_iterative(Board& board, const std::chrono::milliseconds time_limit) {
-    stats.start_time = std::chrono::high_resolution_clock::now();
-    stop_requested = false;
+/// Search all root moves to one depth and put the best first.
+/// Returns false, leaving root_moves unchanged, if the search was aborted.
+bool Engine::Impl::search_root(const Position& root, const int depth, const bool score_all_moves,
+                               std::vector<RootMove>& root_moves) {
+    std::vector<RootMove> scored = root_moves;
+    Score alpha = -INFINITE_SCORE;
+    size_t best = 0;
 
-    SearchResult best_result;
-    best_result.best_move = Move();
-    best_result.score = 0;
-    best_result.depth = 0;
-    best_result.nodes_searched = 0;
-
-    // Iterative deepening: search depth 1, 2, 3, ... until time runs out
-    for (int depth = 1; depth <= config.max_depth; ++depth) {
-        history.clear();
-        killers.clear();
-
-        // Alpha-beta window
-        Score alpha = -50000;
-        Score beta = 50000;
-
-        // Root search at this depth
-        MoveList moves;
-        board.generate_moves(moves);
-
-        if (moves.empty()) {
-            break;  // No legal moves
+    pv.clear(0);
+    for (size_t i = 0; i < scored.size(); ++i) {
+        const Move move = scored[i].move;
+        Score score;
+        if (i == 0 || score_all_moves) {
+            score = search_child(root, move, depth, -INFINITE_SCORE, INFINITE_SCORE, 0);
+        } else {
+            score = search_child(root, move, depth, alpha, alpha + 1, 0);
+            if (score > alpha) score = search_child(root, move, depth, alpha, INFINITE_SCORE, 0);
         }
+        if (aborted) return false;
 
-        Score best_score = INT_MIN;
-        Move best_move = moves[0];
-
-        for (const auto& move : moves) {
-            board.make_move(move);
-            const Score score = -negamax(board, depth - 1, -beta, -alpha);
-            board.undo_move();
-
-            if (score > best_score) {
-                best_score = score;
-                best_move = move;
-                alpha = best_score;
-            }
+        scored[i].score = score;
+        if (score > alpha) {
+            alpha = score;
+            best = i;
+            pv.update(0, move);
         }
-
-        // Update result
-        best_result.best_move = best_move;
-        best_result.score = best_score;
-        best_result.depth = depth;
-        best_result.nodes_searched = stats.nodes;
-        best_result.search_time = stats.elapsed_seconds();
-
-        // Report iteration
-        std::cout << "Depth " << depth << ": "
-                 << square_to_string(best_move.from()) << "-" << square_to_string(best_move.to())
-                 << " (score: " << best_score << ", nodes: " << stats.nodes
-                 << ", time: " << best_result.search_time << "s)" << std::endl;
-
-        if (config.on_iteration_complete)
-            config.on_iteration_complete(best_result);
-
-        // Check time limit
-        if (stats.elapsed_seconds() * 1000 > time_limit.count())
-            break;
     }
 
-    return best_result;
+    // Best first and the rest in their old order, or everything sorted if all the
+    // scores are exact
+    std::rotate(scored.begin(), scored.begin() + best, scored.begin() + best + 1);
+    if (score_all_moves)
+        std::ranges::stable_sort(scored, std::ranges::greater{}, &RootMove::score);
+    root_moves = std::move(scored);
+    return true;
 }
 
-// ============================================================================
-// Fixed Depth Search
-// ============================================================================
+SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits, const bool score_all_moves,
+                                  std::vector<RootMove>& root_moves) {
+    if (limits.depth && (*limits.depth < 1 || *limits.depth > MAX_DEPTH))
+        throw std::invalid_argument("Search depth must be between 1 and " + std::to_string(MAX_DEPTH));
+    if (limits.time && limits.time->count() < 0)
+        throw std::invalid_argument("Search time cannot be negative");
 
-SearchResult Engine::Impl::search_fixed_depth(Board& board, const Depth max_depth) {
-    stats.start_time = std::chrono::high_resolution_clock::now();
+    const Clock::time_point start = Clock::now();
+    std::optional<std::chrono::milliseconds> time = limits.time;
+    if (!limits.depth && !time) time = DEFAULT_SEARCH_TIME;
+    if (time) time = std::min<std::chrono::milliseconds>(*time, std::chrono::years(1));  // keep start + time in range
+
+    const auto& game = internal::BoardAccess::impl(board);
+    const Position& root = game.position;
+    history = {};
+    killers = {};
+    path.clear();
+    for (const auto& entry : game.history) path.push_back(entry.before.zobrist_hash);
+    root_index = path.size();
+    path.push_back(root.zobrist_hash);
+    nodes = 0;
+    aborted = false;
+    deadline.reset();
     stop_requested = false;
+    stop_token = limits.stop;
 
-    SearchResult result = {};
-
+    SearchResult result;
     MoveList moves;
-    board.generate_moves(moves);
-
+    internal::generate_legal_moves(root, moves);
     if (moves.empty()) {
-        return result;  // No legal moves
+        result.score = internal::is_in_check(root, root.side_to_move) ? -CHECKMATE : STALEMATE;
+        return result;
     }
+    if (config.use_move_ordering) order_moves(moves, root, Move(), 0);
 
-    Score best_score = INT_MIN;
-    Move best_move = moves[0];
+    root_moves.clear();
+    for (const Move move : moves) root_moves.push_back({move});
 
-    for (const auto& move : moves) {
-        board.make_move(move);
-        Score score = -negamax(board, max_depth - 1, (Score)-50000, (Score)50000);
-        board.undo_move();
+    // Something to return even if the search is stopped before finishing depth 1
+    result.best_move = moves[0];
+    result.score = internal::evaluate(root, pst);
+    result.pv = {moves[0]};
 
-        if (score > best_score) {
-            best_score = score;
-            best_move = move;
+    const int max_depth = limits.depth.value_or(MAX_DEPTH);
+    for (int depth = 1; depth <= max_depth; ++depth) {
+        if (!search_root(root, depth, score_all_moves, root_moves)) break;
+
+        result.best_move = root_moves[0].move;
+        result.score = root_moves[0].score;
+        result.depth = depth;
+        result.nodes_searched = nodes;
+        result.search_time = std::chrono::duration<double>(Clock::now() - start).count();
+        result.pv = pv.root_line();
+
+        if (config.on_iteration_complete) config.on_iteration_complete(result);
+        if (progress_callback) progress_callback(depth, nodes);
+
+        if (time) {
+            deadline = start + *time;
+            if (Clock::now() >= *deadline) break;
         }
     }
 
-    result.best_move = best_move;
-    result.score = best_score;
-    result.depth = max_depth;
-    result.nodes_searched = stats.nodes;
-    result.search_time = stats.elapsed_seconds();
-
+    result.nodes_searched = nodes;
+    result.search_time = std::chrono::duration<double>(Clock::now() - start).count();
     return result;
-}
-
-Score Engine::Impl::evaluate(const Board& board) {
-    // Negate score for negamax
-    return evaluator.evaluate(board);
 }
 
 // ============================================================================
 // Engine Implementation
 // ============================================================================
 
-Engine::Engine() : impl(std::make_unique<Impl>()) {}
+Engine::Engine() : Engine(SearchConfig{}) {}
 
 Engine::Engine(const SearchConfig& config) : impl(std::make_unique<Impl>(config)) {}
 
 Engine::~Engine() = default;
 
-void Engine::set_config(const SearchConfig& config) const {
+Engine::Engine(Engine&& other) noexcept = default;
+
+Engine& Engine::operator=(Engine&& other) noexcept = default;
+
+void Engine::set_config(const SearchConfig& config) {
+    if (config.tt_size_mb != impl->config.tt_size_mb) impl->ttable.resize(config.tt_size_mb);
     impl->config = config;
 }
 
@@ -433,81 +483,57 @@ SearchConfig Engine::get_config() const {
     return impl->config;
 }
 
-void Engine::set_tt_size(const int mb) const {
-    impl->config.tt_size_mb = mb;
+void Engine::set_tt_size(const int mb) {
     impl->ttable.resize(mb);
+    impl->config.tt_size_mb = mb;
 }
 
-void Engine::clear_cache() const {
+void Engine::clear_cache() {
     impl->ttable.clear();
 }
 
-Score Engine::evaluate(const Board& board) const{
-    return impl->evaluate(board);
+SearchResult Engine::find_best_move(const Board& board, const SearchLimits& limits) {
+    std::vector<RootMove> root_moves;
+    return impl->search(board, limits, false, root_moves);
 }
 
-void Engine::stop_search() const{
-    impl->stop_requested = true;
+Score Engine::evaluate(const Board& board) const {
+    return internal::evaluate(internal::BoardAccess::position(board), impl->pst);
 }
 
-SearchResult Engine::find_best_move(Board board, const std::chrono::milliseconds time_limit) const {
-    return impl->search_iterative(board, time_limit);
-}
-
-SearchResult Engine::find_best_move(Board board, const Depth max_depth) const {
-    return impl->search_fixed_depth(board, max_depth);
-}
-
-SearchResult Engine::find_best_move(Board board, const int max_depth, const std::chrono::milliseconds time_limit) const {
-    impl->config.max_depth = max_depth;
-    return impl->search_iterative(board, time_limit);
-}
-
-std::vector<Move> Engine::get_principal_variation(Board board, const int depth) const {
-    // Extract PV from transposition table
-    std::vector<Move> pv;
-
-    for (int i = 0; i < depth; ++i) {
-
-        const auto entry = impl->ttable.lookup(board.zobrist_hash(), 0);
-        if (!entry)
-            break;
-
-        Move best_move = entry->best_move;
-
-        pv.push_back(best_move);
-        board.make_move(best_move);
-    }
-
-    return pv;
+std::vector<Move> Engine::get_principal_variation(const Board& board, const int depth) {
+    return find_best_move(board, {.depth = depth}).pv;
 }
 
 MoveList Engine::get_ranked_moves(const Board& board) const {
+    const Position& pos = internal::BoardAccess::position(board);
     MoveList moves;
-    board.generate_moves(moves);
+    internal::generate_legal_moves(pos, moves);
 
-    impl->order_moves(moves, board, Move());
-
+    const TTEntry* entry = impl->ttable.lookup(pos.zobrist_hash);
+    impl->order_moves(moves, pos, entry ? entry->best_move : Move(), 0);
     return moves;
 }
 
-Engine::Analysis Engine::analyze(const Board& board, const int depth) const {
-    const auto result = find_best_move(board, depth);
+Engine::Analysis Engine::analyze(const Board& board, const int depth) {
+    std::vector<RootMove> root_moves;
+    const SearchResult result = impl->search(board, {.depth = depth}, true, root_moves);
 
     Analysis analysis;
     analysis.best_move = result.best_move;
+    analysis.pv = result.pv;
     analysis.score = result.score;
     analysis.depth = result.depth;
-    analysis.pv = get_principal_variation(board, depth);
-
+    for (const auto& [move, score] : root_moves) analysis.move_scores.emplace_back(move, score);
     return analysis;
 }
 
 void Engine::set_progress_callback(const std::function<void(int depth, uint64_t nodes)>& callback) {
-    // Store callback for iterative deepening
-    impl->config.on_iteration_complete = [callback](const SearchResult& result) {
-        callback(result.depth, result.nodes_searched);
-    };
+    impl->progress_callback = callback;
+}
+
+void Engine::stop_search() {
+    impl->stop_requested = true;
 }
 
 }  // namespace chess

@@ -1,7 +1,7 @@
 #include <cmath>
 #include <cstring>
 
-#include "../../include/chess/internal/Bitboard.hpp"
+#include "internal/Bitboard.hpp"
 
 namespace chess::internal {
 
@@ -83,9 +83,13 @@ namespace chess::internal {
     }
 
     void init_attacks() {
-        init_knight_attacks();
-        init_king_attacks();
-        init_pawn_attacks();
+        static const bool initialized = [] {
+            init_knight_attacks();
+            init_king_attacks();
+            init_pawn_attacks();
+            return true;
+        }();
+        (void)initialized;
     }
 
 }  // namespace chess::internal
