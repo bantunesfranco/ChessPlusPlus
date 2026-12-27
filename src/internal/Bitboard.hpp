@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 
 #include "chess/types.hpp"
 
@@ -51,7 +53,9 @@ namespace chess::internal {
         return idx;
     }
 
-    [[nodiscard]] inline Bitboard rook_attacks(Square sq, Bitboard occupancy) {
+    /// Squares a rook attacks, found by walking in every direction. Only used to fill the
+    /// tables behind rook_attacks(), which is much faster.
+    [[nodiscard]] inline Bitboard walk_rook_attacks(Square sq, Bitboard occupancy) {
         Bitboard attacks = 0;
 
         const int s = static_cast<int>(sq);
@@ -89,7 +93,7 @@ namespace chess::internal {
         return attacks;
     }
 
-    [[nodiscard]] inline Bitboard bishop_attacks(Square sq, Bitboard occupancy) {
+    [[nodiscard]] inline Bitboard walk_bishop_attacks(Square sq, Bitboard occupancy) {
         Bitboard attacks = 0;
 
         const int s = static_cast<int>(sq);
@@ -125,6 +129,34 @@ namespace chess::internal {
         }
 
         return attacks;
+    }
+
+    /// Finds the attacks of a sliding piece in a table. The pieces that can block it are
+    /// multiplied by a "magic" number, chosen so that the top bits of the product tell
+    /// apart all arrangements that matter.
+    struct Magic {
+        Bitboard mask;            // squares where a blocker makes a difference
+        Bitboard factor;
+        const Bitboard* attacks;  // table for this square
+        int shift;
+
+        [[nodiscard]] size_t index(const Bitboard occupancy) const {
+            return ((occupancy & mask) * factor) >> shift;
+        }
+    };
+
+    // Filled in by init_attacks()
+    inline Magic ROOK_MAGICS[64] = {};
+    inline Magic BISHOP_MAGICS[64] = {};
+
+    [[nodiscard]] inline Bitboard rook_attacks(const Square sq, const Bitboard occupancy) {
+        const Magic& magic = ROOK_MAGICS[static_cast<int>(sq)];
+        return magic.attacks[magic.index(occupancy)];
+    }
+
+    [[nodiscard]] inline Bitboard bishop_attacks(const Square sq, const Bitboard occupancy) {
+        const Magic& magic = BISHOP_MAGICS[static_cast<int>(sq)];
+        return magic.attacks[magic.index(occupancy)];
     }
 
     /// Generate queen attacks (combination of rook and bishop)

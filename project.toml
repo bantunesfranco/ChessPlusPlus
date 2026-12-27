@@ -32,7 +32,21 @@ deps    = ["chess-engine"]
 sources = ["tools/match.cpp"]
 deps    = ["chess-engine"]
 
-# Tests check with assert(), so they undo the release profile's NDEBUG.
+# Finds evaluation weights from the engine's own games
+[bin.chess-tune]
+sources = ["tools/tune.cpp"]
+deps    = ["chess-engine"]
+include = ["src"]
+
+# Tests check with assert(), so they undo the release profile's NDEBUG. These see the
+# library's private headers; the unit tests below see only what users see.
+[lib.chess-engine.test.internal]
+programs        = ["tests/internal/*.cpp"]
+labels          = ["unit"]
+timeout         = "60s"
+flags.gcc_like  = ["-UNDEBUG"]
+flags.msvc_like = ["/UNDEBUG"]
+
 [test.unit]
 programs        = ["tests/unit/*.cpp"]
 labels          = ["unit"]

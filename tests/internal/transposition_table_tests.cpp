@@ -3,7 +3,7 @@
 #include <cassert>
 #include <iostream>
 
-#include "../../src/internal/TranspositionTable.hpp"
+#include "internal/TranspositionTable.hpp"
 
 using namespace chess;
 using namespace chess::internal;

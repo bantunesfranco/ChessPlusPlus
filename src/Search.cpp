@@ -10,6 +10,7 @@
 #include "chess/PieceSquareTables.hpp"
 #include "internal/BoardImpl.hpp"
 #include "internal/Evaluation.hpp"
+#include "internal/Exchange.hpp"
 #include "internal/Position.hpp"
 #include "internal/TranspositionTable.hpp"
 
@@ -34,11 +35,13 @@ constexpr Score INFINITE_SCORE = CHECKMATE + 1;
 constexpr int MAX_PLY = 100;
 static_assert(MAX_DEPTH < MAX_PLY);
 
-// Move ordering: hash move, captures and promotions, killers, then history
+// Move ordering: hash move, captures and promotions, killers, history, then captures
+// that lose material, which are the only ones with a negative score this low
 constexpr int TT_MOVE_SCORE = 1'000'000;
+constexpr int LOSING_SCORE = -500'000;
 constexpr int TACTICAL_SCORE = 500'000;
 constexpr int KILLER_SCORE = 90'000;
-constexpr int MAX_HISTORY_SCORE = 80'000;
+constexpr int MAX_HISTORY_SCORE = 16'384;
 
 // Half the width of the score window that a new depth starts with, and the first
 // depth that uses one
@@ -60,6 +63,17 @@ int late_move_reduction(const int depth, const int move_number) {
     return table[std::min(depth, MAX_PLY)][std::min(move_number, 63)];
 }
 
+// Close to the end of a line, a position this far (per ply) above or below what matters
+// is not worth a full search
+constexpr int MAX_PRUNING_DEPTH = 6;
+constexpr Score PRUNING_MARGIN = 80;
+
+// What a capture may gain in position on top of the piece it takes
+constexpr Score CAPTURE_MARGIN = 150;
+
+/// After this many moves without success, the remaining quiet ones are skipped
+constexpr int late_move_limit(const int depth) { return 3 + depth * depth; }
+
 /// Does a side have anything besides its king and pawns? If not, it may be in
 /// zugzwang, where every move makes things worse and passing would be better.
 bool has_pieces(const Position& pos, const Color color) {
@@ -67,18 +81,33 @@ bool has_pieces(const Position& pos, const Color color) {
     return pos.occupancy[(int)color] != (pieces[(int)PieceType::PAWN] | pieces[(int)PieceType::KING]);
 }
 
+/// The piece taken by a capture
+PieceType captured_type(const Position& pos, const Move capture) {
+    if (capture.is_en_passant()) return PieceType::PAWN;
+    return get_piece_type(internal::piece_at(pos, capture.to()));
+}
+
+/// How well quiet moves have done elsewhere in the search, from -MAX to MAX
 class HistoryHeuristic {
 private:
-    std::array<std::array<int, 64>, 64> history{};
+    std::array<std::array<std::array<int, 64>, 64>, 2> history{};  // [color][from][to]
 
-public:
-    void store(const Move m, const int depth) {
-        int& score = history[(int)m.from()][(int)m.to()];
-        score = std::min(score + depth * depth, MAX_HISTORY_SCORE);
+    void add(const Color color, const Move m, const int bonus) {
+        int& score = history[(int)color][(int)m.from()][(int)m.to()];
+        // Pulls less the closer the score is to the limit, so it can never pass it
+        score += bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE;
     }
 
-    [[nodiscard]] int get_score(const Move m) const {
-        return history[(int)m.from()][(int)m.to()];
+public:
+    /// One move was good enough, while those tried before it were not
+    void reward(const Color color, const Move best, const MoveList& tried, const int depth) {
+        const int bonus = std::min(16 * depth * depth, 1200);
+        add(color, best, bonus);
+        for (const Move m : tried) add(color, m, -bonus);
+    }
+
+    [[nodiscard]] int get_score(const Color color, const Move m) const {
+        return history[(int)color][(int)m.from()][(int)m.to()];
     }
 };
 
@@ -159,9 +188,12 @@ public:
     SearchResult search(const Board& board, const SearchLimits& limits, bool score_all_moves,
                         std::vector<RootMove>& root_moves);
 
+    /// Put moves in the order in which they are searched
     void order_moves(MoveList& moves, const Position& pos, Move ttmove, int ply) const;
 
 private:
+    class MovePicker;
+
     // State of the current search
     HistoryHeuristic history;
     KillerMoves killers;
@@ -190,17 +222,44 @@ private:
 // Move Ordering - Critical for Alpha-Beta Efficiency
 // ============================================================================
 
+/// Hands out moves best first. It looks for the best one each time instead of sorting
+/// them all, because the search often stops after one or two.
+class Engine::Impl::MovePicker {
+public:
+    /// The hash move comes first; without move ordering, moves come as they were generated
+    MovePicker(const Impl& engine, MoveList& moves, const Position& pos, const Move ttmove, const int ply)
+        : moves(moves), ordered(engine.config.use_move_ordering) {
+        if (!ordered) return;
+        // Equally good moves keep their order, thanks to the low bits
+        for (size_t i = 0; i < moves.size(); ++i)
+            scores[i] = engine.move_score(moves[i], pos, ttmove, ply) * 256 + (255 - (int)i);
+    }
+
+    std::optional<Move> next() {
+        if (taken == moves.size()) return std::nullopt;
+        const auto first = moves.begin() + taken;
+        if (ordered) {
+            const auto best = std::max_element(scores.begin() + taken, scores.begin() + moves.size()) - scores.begin();
+            std::swap(scores[taken], scores[best]);
+            std::iter_swap(first, moves.begin() + best);
+        }
+        ++taken;
+        return *first;
+    }
+
+    /// Is the move handed out last a capture that loses material? So are all after it.
+    [[nodiscard]] bool losing() const { return ordered && scores[taken - 1] < LOSING_SCORE / 2 * 256; }
+
+private:
+    MoveList& moves;
+    std::array<int, 256> scores;  // only filled as far as there are moves
+    size_t taken = 0;
+    bool ordered;
+};
+
 void Engine::Impl::order_moves(MoveList& moves, const Position& pos, const Move ttmove, const int ply) const {
-    std::array<std::pair<int, Move>, 256> scored;
-    const size_t count = moves.size();
-    for (size_t i = 0; i < count; ++i)
-        scored[i] = {move_score(moves[i], pos, ttmove, ply), moves[i]};
-
-    std::sort(scored.begin(), scored.begin() + count,
-              [](const auto& a, const auto& b) { return a.first > b.first; });
-
-    moves.clear();
-    for (size_t i = 0; i < count; ++i) moves.add(scored[i].second);
+    MovePicker picker(*this, moves, pos, ttmove, ply);
+    while (picker.next()) {}  // leaves the moves in order
 }
 
 int Engine::Impl::move_score(const Move move, const Position& pos, const Move ttmove, const int ply) const {
@@ -210,17 +269,19 @@ int Engine::Impl::move_score(const Move move, const Position& pos, const Move tt
         // MVV/LVA: most valuable victim first, then least valuable attacker
         int score = TACTICAL_SCORE;
         if (move.is_capture()) {
-            const PieceType victim = move.is_en_passant() ? PieceType::PAWN
-                                                          : get_piece_type(internal::piece_at(pos, move.to()));
+            const PieceType victim = captured_type(pos, move);
             const PieceType attacker = get_piece_type(internal::piece_at(pos, move.from()));
             score += PIECE_VALUES[(int)victim] * 10 - PIECE_VALUES[(int)attacker];
+            // Taking something at least as valuable can never lose material
+            if (PIECE_VALUES[(int)attacker] > PIECE_VALUES[(int)victim] && internal::exchange_score(pos, move) < 0)
+                score += LOSING_SCORE - TACTICAL_SCORE;
         }
         if (move.is_promotion()) score += PIECE_VALUES[(int)move.promotion()] * 10;
         return score;
     }
 
     if (killers.is_killer(ply, move)) return KILLER_SCORE;
-    return history.get_score(move);
+    return history.get_score(pos.side_to_move, move);
 }
 
 // ============================================================================
@@ -301,6 +362,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
 
     const Score original_alpha = alpha;
     Score best_score = -INFINITE_SCORE;
+    Score stand_pat = 0;
     Move best_move;
     MoveList moves;
     if (in_check) {
@@ -309,14 +371,23 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
     } else {
         // Stand-pat: the side to move can usually do at least as well as doing nothing
         best_score = internal::evaluate(pos, pst);
+        stand_pat = best_score;
         if (best_score >= beta) return best_score;
         alpha = std::max(alpha, best_score);
         internal::generate_pseudo_legal_tactical_moves(pos, moves);
     }
 
-    if (config.use_move_ordering) order_moves(moves, pos, ttmove, ply);
+    MovePicker picker(*this, moves, pos, ttmove, ply);
+    while (const std::optional<Move> picked = picker.next()) {
+        const Move move = *picked;
+        if (!in_check && config.use_selective_search) {
+            if (picker.losing()) break;
+            // Not even winning the piece for free would be enough
+            if (!move.is_promotion() &&
+                stand_pat + PIECE_VALUES[(int)captured_type(pos, move)] + CAPTURE_MARGIN <= alpha)
+                continue;
+        }
 
-    for (const Move move : moves) {
         Position next = pos;
         internal::apply_move(next, move);
         ttable.prefetch(next.zobrist_hash);
@@ -382,10 +453,15 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         }
     }
 
+    const bool selective = config.use_selective_search && !open_window && !in_check && !is_mate(beta);
+    const Score static_score = in_check ? 0 : internal::evaluate(pos, pst);
+
+    // So far ahead that the opponent will not allow this position
+    if (selective && depth <= MAX_PRUNING_DEPTH && static_score - PRUNING_MARGIN * depth >= beta) return static_score;
+
     // Null move: if the position is still too good for the opponent to allow after
     // passing, it would be with a real move as well.
-    if (config.use_selective_search && !after_null && !open_window && !in_check && depth >= MIN_SELECTIVE_DEPTH &&
-        !is_mate(beta) && has_pieces(pos, us) && internal::evaluate(pos, pst) >= beta) {
+    if (selective && !after_null && depth >= MIN_SELECTIVE_DEPTH && has_pieces(pos, us) && static_score >= beta) {
         Position next = pos;
         internal::apply_null_move(next);
         const int reduction = 3 + depth / 6;
@@ -396,7 +472,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
 
     MoveList moves;
     internal::generate_pseudo_legal_moves(pos, moves);
-    if (config.use_move_ordering) order_moves(moves, pos, ttmove, ply);
+    MovePicker picker(*this, moves, pos, ttmove, ply);
 
     const bool reduce_late_moves = config.use_selective_search && config.use_move_ordering &&
                                    depth >= MIN_SELECTIVE_DEPTH && !in_check;
@@ -404,8 +480,10 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     Score best_score = -INFINITE_SCORE;
     Move best_move;
     int move_number = 0;
+    MoveList tried;  // quiet moves that were not good enough
 
-    for (const Move move : moves) {
+    while (const std::optional<Move> picked = picker.next()) {
+        const Move move = *picked;
         Position next = pos;
         internal::apply_move(next, move);
         ttable.prefetch(next.zobrist_hash);
@@ -413,6 +491,14 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         ++move_number;
 
         const bool quiet = !move.is_capture() && !move.is_promotion();
+        const bool gives_check = internal::is_in_check(next, next.side_to_move);
+
+        // Quiet moves that come late, or that cannot make up for being far behind
+        if (selective && quiet && !gives_check && move_number > 1 && !is_mate(best_score) &&
+            depth <= MAX_PRUNING_DEPTH &&
+            (move_number > late_move_limit(depth) || static_score + PRUNING_MARGIN * (depth + 1) <= alpha))
+            continue;
+
         Score score;
         if (move_number == 1) {
             score = search_child(next, depth - 1, alpha, beta, ply);
@@ -420,9 +506,9 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
             // Expect the first move to be best: check cheaply that this one is no
             // better, and search it properly only if it is.
             int reduction = 0;
-            if (reduce_late_moves && quiet && move_number > 3 && !killers.is_killer(ply, move) &&
-                !internal::is_in_check(next, next.side_to_move))
-                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window, 0, depth - 2);
+            if (reduce_late_moves && quiet && move_number > 3 && !killers.is_killer(ply, move) && !gives_check)
+                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window
+                                           - history.get_score(us, move) / (MAX_HISTORY_SCORE / 2), 0, depth - 2);
 
             score = search_child(next, depth - 1 - reduction, alpha, alpha + 1, ply);
             if (score > alpha && reduction > 0) score = search_child(next, depth - 1, alpha, alpha + 1, ply);
@@ -441,10 +527,11 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         if (alpha >= beta) {
             if (quiet) {
                 killers.store(ply, move);
-                history.store(move, depth);
+                history.reward(us, move, tried, depth);
             }
             break;
         }
+        if (quiet) tried.add(move);
     }
     if (move_number == 0) return in_check ? -(CHECKMATE - ply) : STALEMATE;
 
@@ -537,7 +624,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
         result.score = internal::is_in_check(root, root.side_to_move) ? -CHECKMATE : STALEMATE;
         return result;
     }
-    if (config.use_move_ordering) order_moves(moves, root, Move(), 0);
+    order_moves(moves, root, Move(), 0);
 
     root_moves.clear();
     for (const Move move : moves) root_moves.push_back({move});

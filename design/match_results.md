@@ -61,3 +61,15 @@ normal one does in long games.
 | Both together + prefetching | first row | 16 MB | 1000 | 462 | 217 | 321 | 57.0% | +49 (+30 to +69) |
 
 Without prefetching, waiting for memory cost the capture search about 15% of its speed.
+
+## Speed and pruning
+
+The parts of v7, each against the row above it (the first against v6), with 16 MB hash.
+
+| Change | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|
+| Magic bitboards: 50% more positions per second | 600 | 307 | 109 | 184 | 60.2% | +72 (+47 to +98) | yes |
+| Picking moves lazily instead of sorting | 1000 | 371 | 237 | 392 | 48.9% | -7 (-26 to +12) | yes, same strength and same play on every compiler |
+| Pruning at low depth when far ahead or behind | 1000 | 412 | 220 | 368 | 52.2% | +15 (-4 to +34) | yes, probably helps |
+| Exchange evaluation: losing captures last or skipped | 1000 | 506 | 241 | 253 | 62.6% | +90 (+71 to +109) | yes |
+| History also learns from moves that failed | 1000 | 407 | 247 | 346 | 53.0% | +21 (+3 to +40) | yes |
