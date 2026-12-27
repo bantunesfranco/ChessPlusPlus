@@ -1,6 +1,6 @@
 // Plays a match between two versions of the engine, to measure whether a change helps.
 //
-//     chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1]
+//     chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1] [hash MB=16]
 //
 // NEW and OLD are UCI programs. Keep a copy of build/release/bin/chess-uci before
 // changing the engine, then play the new build against it. Every random opening is
@@ -42,7 +42,7 @@ constexpr int MAX_GAME_PLIES = 300;    // longer games count as draws
 /// A UCI engine running in its own process
 class EngineProcess {
 public:
-    explicit EngineProcess(const std::string& path) : path(path) {
+    EngineProcess(const std::string& path, const int hash_mb) : path(path) {
         int to[2], from[2];  // close-on-exec, so other engines do not inherit them
         if (pipe2(to, O_CLOEXEC) != 0 || pipe2(from, O_CLOEXEC) != 0) throw std::runtime_error("Cannot create a pipe");
         pid = fork();
@@ -59,7 +59,7 @@ public:
         out = fdopen(from[0], "r");
         send("uci");
         wait_for("uciok");
-        send("setoption name Hash value 16");
+        send("setoption name Hash value " + std::to_string(hash_mb));
     }
 
     ~EngineProcess() {
@@ -162,13 +162,14 @@ int number_argument(const int argc, char** argv, const int index, const int fall
 
 int main(int argc, char** argv) try {
     if (argc < 3) {
-        std::cerr << "Usage: chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1]\n";
+        std::cerr << "Usage: chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1] [hash MB=16]\n";
         return 2;
     }
     std::signal(SIGPIPE, SIG_IGN);  // a crashed engine is reported when reading from it
     const int games = (number_argument(argc, argv, 3, 300) + 1) / 2 * 2;  // two per opening
     const std::string go = "go movetime " + std::to_string(number_argument(argc, argv, 4, 15));
     const int workers = std::min(number_argument(argc, argv, 5, 4), games);
+    const int hash_mb = number_argument(argc, argv, 7, 16);
     const std::vector<Opening> openings = random_openings(games / 2, number_argument(argc, argv, 6, 1));
 
     std::atomic<int> next = 0, wins = 0, draws = 0, losses = 0;
@@ -178,7 +179,7 @@ int main(int argc, char** argv) try {
         std::vector<std::jthread> threads;
         for (int i = 0; i < workers; ++i) threads.emplace_back([&] {
             try {
-                EngineProcess new_engine(argv[1]), old_engine(argv[2]);
+                EngineProcess new_engine(argv[1], hash_mb), old_engine(argv[2], hash_mb);
                 for (int game; (game = next++) < games;) {
                     const bool new_is_white = game % 2 == 0;
                     const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], go)

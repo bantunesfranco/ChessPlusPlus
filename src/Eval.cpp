@@ -164,7 +164,9 @@ namespace chess
             const Color us = pos.side_to_move;
             const Term score = evaluate_side(pos, us, pst) - evaluate_side(pos, opposite(us), pst);
             const int phase = game_phase(pos);
-            return (score.mg * phase + score.eg * (256 - phase)) / 256;
+            // Even absurd amounts of material must not look like a forced mate
+            constexpr Score LIMIT = CHECKMATE - 101;
+            return std::clamp((score.mg * phase + score.eg * (256 - phase)) / 256, -LIMIT, LIMIT);
         }
     }
 

@@ -182,6 +182,8 @@ private:
     Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool after_null);
     Score quiescence(const Position& pos, Score alpha, Score beta, int ply);
     int move_score(Move move, const Position& pos, Move ttmove, int ply) const;
+    static std::optional<Score> usable_score(const TTEntry& entry, int depth, Score alpha, Score beta, int ply);
+    void store_result(const Position& pos, Score score, int depth, Score alpha, Score beta, int ply, Move best_move);
 };
 
 // ============================================================================
@@ -249,6 +251,31 @@ bool Engine::Impl::is_repetition(const Position& pos) const {
 }
 
 // ============================================================================
+// Transposition Table
+// ============================================================================
+
+/// The stored score, if it settles the search of a position with this window. An open
+/// window is searched anyway, because stopping here would lose the rest of the
+/// principal variation.
+std::optional<Score> Engine::Impl::usable_score(const TTEntry& entry, const int depth, const Score alpha,
+                                                const Score beta, const int ply) {
+    if (beta - alpha > 1 || entry.depth < depth) return std::nullopt;
+    const Score score = score_from_tt(entry.score, ply);
+    if (entry.bound == Bound::EXACT || (entry.bound == Bound::LOWER && score >= beta) ||
+        (entry.bound == Bound::UPPER && score <= alpha))
+        return score;
+    return std::nullopt;
+}
+
+/// Alpha is the one the search of the position started with
+void Engine::Impl::store_result(const Position& pos, const Score score, const int depth, const Score alpha,
+                                const Score beta, const int ply, const Move best_move) {
+    if (!config.use_transposition_table) return;
+    const Bound bound = score >= beta ? Bound::LOWER : score > alpha ? Bound::EXACT : Bound::UPPER;
+    ttable.store(pos.zobrist_hash, score_to_tt(score, ply), depth, bound, best_move);
+}
+
+// ============================================================================
 // Quiescence Search - Handle Tactical Positions
 // ============================================================================
 
@@ -259,12 +286,22 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
     if (internal::is_insufficient_material(pos)) return 0;  // after a capture
     if (ply >= MAX_PLY) return internal::evaluate(pos, pst);
 
+    Move ttmove;
+    if (config.use_transposition_table) {
+        if (const std::optional<TTEntry> entry = ttable.lookup(pos.zobrist_hash)) {
+            if (const auto score = usable_score(*entry, 0, alpha, beta, ply)) return *score;
+            ttmove = entry->best_move;
+        }
+    }
+
     const Color us = pos.side_to_move;
     const bool in_check = internal::is_in_check(pos, us);
     // Looking for stalemate everywhere is too slow, so only do it where it is likely
     if (!in_check && !has_pieces(pos, us) && !internal::has_legal_move(pos)) return STALEMATE;
 
+    const Score original_alpha = alpha;
     Score best_score = -INFINITE_SCORE;
+    Move best_move;
     MoveList moves;
     if (in_check) {
         // Every reply matters
@@ -277,22 +314,29 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
         internal::generate_pseudo_legal_tactical_moves(pos, moves);
     }
 
-    if (config.use_move_ordering) order_moves(moves, pos, Move(), ply);
+    if (config.use_move_ordering) order_moves(moves, pos, ttmove, ply);
 
     for (const Move move : moves) {
         Position next = pos;
         internal::apply_move(next, move);
+        ttable.prefetch(next.zobrist_hash);
         if (internal::is_in_check(next, us)) continue;  // not legal
 
         const Score score = -quiescence(next, -beta, -alpha, ply + 1);
         if (aborted) return 0;
 
-        best_score = std::max(best_score, score);
+        if (score > best_score) {
+            best_score = score;
+            best_move = move;
+        }
         alpha = std::max(alpha, score);
         if (alpha >= beta) break;
     }
     // Still untouched only if there was no way out of check
-    return best_score == -INFINITE_SCORE ? -(CHECKMATE - ply) : best_score;
+    if (best_score == -INFINITE_SCORE) return -(CHECKMATE - ply);
+
+    store_result(pos, best_score, 0, original_alpha, beta, ply, best_move);
+    return best_score;
 }
 
 // ============================================================================
@@ -329,19 +373,12 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         return in_check ? -(CHECKMATE - ply) : STALEMATE;
     }
 
-    // Transposition table lookup. Positions with an open window are searched anyway,
-    // because cutting them off would lose the rest of the principal variation.
     const bool open_window = beta - alpha > 1;
     Move ttmove;
     if (config.use_transposition_table) {
-        if (const TTEntry* entry = ttable.lookup(pos.zobrist_hash)) {
+        if (const std::optional<TTEntry> entry = ttable.lookup(pos.zobrist_hash)) {
+            if (const auto score = usable_score(*entry, depth, alpha, beta, ply)) return *score;
             ttmove = entry->best_move;
-            const Score score = score_from_tt(entry->score, ply);
-            if (!open_window && entry->depth >= depth &&
-                (entry->bound == Bound::EXACT ||
-                 (entry->bound == Bound::LOWER && score >= beta) ||
-                 (entry->bound == Bound::UPPER && score <= alpha)))
-                return score;
         }
     }
 
@@ -371,6 +408,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     for (const Move move : moves) {
         Position next = pos;
         internal::apply_move(next, move);
+        ttable.prefetch(next.zobrist_hash);
         if (internal::is_in_check(next, us)) continue;  // not legal
         ++move_number;
 
@@ -410,12 +448,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     }
     if (move_number == 0) return in_check ? -(CHECKMATE - ply) : STALEMATE;
 
-    if (config.use_transposition_table) {
-        const Bound bound = best_score >= beta ? Bound::LOWER
-                          : best_score > original_alpha ? Bound::EXACT
-                          : Bound::UPPER;
-        ttable.store({pos.zobrist_hash, score_to_tt(best_score, ply), (int16_t)depth, bound, best_move});
-    }
+    store_result(pos, best_score, depth, original_alpha, beta, ply, best_move);
     return best_score;
 }
 
@@ -484,6 +517,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
 
     const auto& game = internal::BoardAccess::impl(board);
     const Position& root = game.position;
+    ttable.new_search();
     history = {};
     killers = {};
     path.clear();
@@ -609,7 +643,7 @@ MoveList Engine::get_ranked_moves(const Board& board) const {
     MoveList moves;
     internal::generate_legal_moves(pos, moves);
 
-    const TTEntry* entry = impl->ttable.lookup(pos.zobrist_hash);
+    const std::optional<TTEntry> entry = impl->ttable.lookup(pos.zobrist_hash);
     impl->order_moves(moves, pos, entry ? entry->best_move : Move(), 0);
     return moves;
 }

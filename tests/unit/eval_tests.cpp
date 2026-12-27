@@ -83,6 +83,10 @@ void test_perspective() {
     board.load_fen("rnbqkbn1/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQq - 0 1");
     assert(evaluator.material_count(board) == 500);
 
+    // Material alone never looks like a forced mate
+    board.load_fen("k7/8/QQ5Q/QQQQQQQQ/QQQQQQQQ/QQQQQQQQ/QQQQQQQQ/QQQQQQQK b - - 0 1");
+    assert(evaluator.evaluate(board) < -10000 && !is_mate(evaluator.evaluate(board)));
+
     // Bare kings are a pure endgame
     board.load_fen("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
     assert(evaluator.get_phase(board) == 0.0);

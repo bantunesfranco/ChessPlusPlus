@@ -29,6 +29,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v3 | King table was upside down, pawns on the 7th rank were worth less than on the 6th | v2 | 300 | 192 | 25 | 83 | 68.2% | +132 (+94 to +174) |
 | v4 | Passed, isolated and doubled pawns, mobility, king safety, bishop pair, rook files | v3 | 300 | 180 | 43 | 77 | 67.2% | +124 (+87 to +164) |
 | v5 | Pawn shield removed: no benefit in 1900 games, see below | v4 | | | | | | not worse |
+| v6 | Transposition table: buckets, ageing, 16-byte entries, used in capture search, prefetching | v4 (same evaluation) | 1000 | 436 | 223 | 341 | 54.8% | +33 (+14 to +52) |
 
 ## Single features
 
@@ -46,3 +47,17 @@ Each feature is tested by playing the version that has it against a copy without
 | v4 | Pawn shield | 300 | 121 | 54 | 125 | 49.3% | -5 (-40 to +31) | see next rows |
 | v4 | Pawn shield, more games | 1000 | 384 | 201 | 415 | 48.4% | -11 (-30 to +8) | see next row |
 | v4 | Pawn shield, 100 ms per move | 600 | 213 | 152 | 235 | 48.2% | -13 (-37 to +11) | no, removed in v5 |
+
+## Transposition table
+
+The parts of v6, all with the evaluation of v4. The 1 MB table fills up quickly, as a
+normal one does in long games.
+
+| Change | Against | Hash | Games | W | D | L | Score | Elo (95% range) |
+|---|---|---|---|---|---|---|---|---|
+| Buckets, ageing, 16-byte entries | v4 | 1 MB | 600 | 241 | 141 | 218 | 51.9% | +13 (-11 to +38) |
+| + use in capture search | row above | 1 MB | 600 | 261 | 131 | 208 | 54.4% | +31 (+6 to +56) |
+| Both together | v4 | 16 MB | 600 | 212 | 158 | 230 | 48.5% | -10 (-34 to +13) |
+| Both together + prefetching | first row | 16 MB | 1000 | 462 | 217 | 321 | 57.0% | +49 (+30 to +69) |
+
+Without prefetching, waiting for memory cost the capture search about 15% of its speed.
