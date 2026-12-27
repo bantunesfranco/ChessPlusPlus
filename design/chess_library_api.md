@@ -821,7 +821,7 @@ namespace chess {
         // ... existing methods ...
         
         // New in v1.1.0
-        bool is_insufficient_material() const;
+        bool is_seventyfive_move_draw() const;
     };
 }
 

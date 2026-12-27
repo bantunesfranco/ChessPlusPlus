@@ -27,6 +27,11 @@ include        = ["src"]
 sources = ["uci.cpp"]
 deps    = ["chess-engine"]
 
+# Plays two versions of chess-uci against each other. POSIX only.
+[bin.chess-match]
+sources = ["tools/match.cpp"]
+deps    = ["chess-engine"]
+
 # Tests check with assert(), so they undo the release profile's NDEBUG.
 [test.unit]
 programs        = ["tests/unit/*.cpp"]

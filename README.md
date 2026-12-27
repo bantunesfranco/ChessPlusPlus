@@ -12,7 +12,7 @@ forge build -p release       # optimized for this machine's CPU
 forge run chess-demo         # run the demo
 forge run chess-uci          # the engine, for chess GUIs
 forge test                   # build and run the tests
-forge install --prefix DIR   # library, headers, demo and pkg-config file
+forge install --prefix DIR   # library, headers, programs and pkg-config file
 ```
 
 ## Usage
@@ -36,4 +36,4 @@ Scores are in centipawns from the perspective of the side to move. Headers in
 
 `chess-uci` speaks UCI, so any chess GUI can run it: build with `forge build -p release`
 and add `build/release/bin/chess-uci` as an engine. Match results between versions are in
-[design/match_results.md](design/match_results.md).
+[design/match_results.md](design/match_results.md), with instructions for running more.

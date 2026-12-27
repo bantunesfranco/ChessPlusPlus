@@ -9,6 +9,17 @@ confidence interval; a range that includes 0 means the change is not proven eith
 Such short games exaggerate differences, so compare rows with each other rather than
 with ratings elsewhere.
 
+**How to run one** (POSIX only):
+
+```sh
+forge build -p release && cp build/release/bin/chess-uci /tmp/old   # before the change
+forge build -p release                                              # after it
+build/release/bin/chess-match build/release/bin/chess-uci /tmp/old 300 15 7
+```
+
+The arguments are the number of games, milliseconds per move and games at once. Keep one
+processor core free. For a small effect, play 1000 games or more.
+
 ## Versions
 
 | Version | Change | Opponent | Games | W | D | L | Score | Elo (95% range) |

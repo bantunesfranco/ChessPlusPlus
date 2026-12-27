@@ -1,0 +1,202 @@
+// Plays a match between two versions of the engine, to measure whether a change helps.
+//
+//     chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1]
+//
+// NEW and OLD are UCI programs. Keep a copy of build/release/bin/chess-uci before
+// changing the engine, then play the new build against it. Every random opening is
+// played twice, once with each colour. The result is from NEW's point of view; the
+// change is proven only if the Elo range does not include 0. Record it in
+// design/match_results.md.
+//
+// Leave at least one processor core free, or the engines disturb each other.
+// Needs a POSIX system.
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "chess.hpp"
+
+using namespace chess;
+
+namespace {
+
+constexpr int OPENING_PLIES = 8;
+constexpr int MAX_OPENING_SCORE = 80;  // centipawns, so that neither side starts out winning
+constexpr int MAX_GAME_PLIES = 300;    // longer games count as draws
+
+/// A UCI engine running in its own process
+class EngineProcess {
+public:
+    explicit EngineProcess(const std::string& path) : path(path) {
+        int to[2], from[2];  // close-on-exec, so other engines do not inherit them
+        if (pipe2(to, O_CLOEXEC) != 0 || pipe2(from, O_CLOEXEC) != 0) throw std::runtime_error("Cannot create a pipe");
+        pid = fork();
+        if (pid < 0) throw std::runtime_error("Cannot start a process");
+        if (pid == 0) {
+            dup2(to[0], STDIN_FILENO);
+            dup2(from[1], STDOUT_FILENO);
+            execl(path.c_str(), path.c_str(), nullptr);
+            _exit(127);
+        }
+        close(to[0]);
+        close(from[1]);
+        in = fdopen(to[1], "w");
+        out = fdopen(from[0], "r");
+        send("uci");
+        wait_for("uciok");
+        send("setoption name Hash value 16");
+    }
+
+    ~EngineProcess() {
+        send("quit");
+        fclose(in);
+        fclose(out);
+        waitpid(pid, nullptr, 0);
+    }
+
+    EngineProcess(const EngineProcess&) = delete;
+    EngineProcess& operator=(const EngineProcess&) = delete;
+
+    void send(const std::string& command) {
+        std::fputs((command + "\n").c_str(), in);
+        std::fflush(in);
+    }
+
+    /// Read up to the line that starts with this word and return the word after it
+    std::string wait_for(const std::string& word) {
+        char buffer[8192];
+        while (std::fgets(buffer, sizeof buffer, out)) {
+            const std::string line = buffer;
+            if (!line.starts_with(word)) continue;
+            const size_t start = line.find_first_not_of(" \r\n", word.size());
+            if (start == std::string::npos) return "";
+            return line.substr(start, line.find_first_of(" \r\n", start) - start);
+        }
+        throw std::runtime_error(path + " stopped answering");
+    }
+
+private:
+    std::string path;
+    pid_t pid = -1;
+    FILE* in = nullptr;
+    FILE* out = nullptr;
+};
+
+using Opening = std::vector<Move>;
+
+std::vector<Opening> random_openings(const size_t count, const unsigned seed) {
+    std::mt19937 random(seed);
+    Engine judge;
+    std::vector<Opening> openings;
+    while (openings.size() < count) {
+        Board board;
+        Opening opening;
+        MoveList moves;
+        for (board.generate_moves(moves); opening.size() < OPENING_PLIES && !moves.empty(); board.generate_moves(moves)) {
+            opening.push_back(moves[random() % moves.size()]);
+            board.make_move(opening.back());
+        }
+        if (!board.is_game_over() && std::abs(judge.find_best_move(board, {.depth = 4}).score) < MAX_OPENING_SCORE)
+            openings.push_back(opening);
+    }
+    return openings;
+}
+
+/// 1.0 if White wins, 0.5 for a draw, 0.0 if Black wins
+double play(EngineProcess& white, EngineProcess& black, const Opening& opening, const std::string& go) {
+    Board board;
+    std::string position = "position startpos moves";
+    for (const Move move : opening) {
+        board.make_move(move);
+        position += " " + move.to_uci();
+    }
+    white.send("ucinewgame");
+    black.send("ucinewgame");
+
+    for (int ply = 0; ply < MAX_GAME_PLIES; ++ply) {
+        if (const auto result = board.game_result()) return *result;
+        EngineProcess& engine = board.side_to_move() == Color::WHITE ? white : black;
+        engine.send(position);
+        engine.send(go);
+        const std::string move = engine.wait_for("bestmove");
+        board.make_move(Move::from_uci(move));  // throws if illegal
+        position += " " + move;
+    }
+    return 0.5;
+}
+
+void print_result(const int wins, const int draws, const int losses) {
+    const double games = wins + draws + losses;
+    const double score = (wins + draws * 0.5) / games;
+    const double variance = (wins * std::pow(1 - score, 2) + draws * std::pow(0.5 - score, 2) +
+                             losses * std::pow(score, 2)) / games;
+    const double margin = 1.96 * std::sqrt(variance / games);  // 95% confidence
+    const auto elo = [](const double s) { return -400 * std::log10(1 / std::clamp(s, 0.001, 0.999) - 1); };
+    std::printf("W %d  D %d  L %d  score %.1f%%  Elo %+.0f (%+.0f to %+.0f)\n", wins, draws, losses, 100 * score,
+                elo(score), elo(score - margin), elo(score + margin));
+}
+
+int number_argument(const int argc, char** argv, const int index, const int fallback) {
+    if (index >= argc) return fallback;
+    const int value = std::atoi(argv[index]);
+    if (value < 1) throw std::invalid_argument(std::string("Not a positive number: ") + argv[index]);
+    return value;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) try {
+    if (argc < 3) {
+        std::cerr << "Usage: chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1]\n";
+        return 2;
+    }
+    std::signal(SIGPIPE, SIG_IGN);  // a crashed engine is reported when reading from it
+    const int games = (number_argument(argc, argv, 3, 300) + 1) / 2 * 2;  // two per opening
+    const std::string go = "go movetime " + std::to_string(number_argument(argc, argv, 4, 15));
+    const int workers = std::min(number_argument(argc, argv, 5, 4), games);
+    const std::vector<Opening> openings = random_openings(games / 2, number_argument(argc, argv, 6, 1));
+
+    std::atomic<int> next = 0, wins = 0, draws = 0, losses = 0;
+    std::mutex error_mutex;
+    std::string error;
+    {
+        std::vector<std::jthread> threads;
+        for (int i = 0; i < workers; ++i) threads.emplace_back([&] {
+            try {
+                EngineProcess new_engine(argv[1]), old_engine(argv[2]);
+                for (int game; (game = next++) < games;) {
+                    const bool new_is_white = game % 2 == 0;
+                    const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], go)
+                                                            : play(old_engine, new_engine, openings[game / 2], go);
+                    const double score = new_is_white ? white_score : 1 - white_score;
+                    ++(score == 1 ? wins : score == 0 ? losses : draws);
+                }
+            } catch (const std::exception& e) {
+                next = games;  // stop the match: the result would mean nothing
+                const std::lock_guard lock(error_mutex);
+                error = e.what();
+            }
+        });
+    }
+    if (!error.empty()) throw std::runtime_error(error);
+    print_result(wins, draws, losses);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << "Error: " << e.what() << std::endl;
+    return 1;
+}
