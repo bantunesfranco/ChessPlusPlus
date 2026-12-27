@@ -28,6 +28,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v2 | Null move, late move reductions, check extensions, aspiration windows, cheaper capture search | v1 | 300 | 291 | 4 | 5 | 97.7% | +649 (+556 to +848) |
 | v3 | King table was upside down, pawns on the 7th rank were worth less than on the 6th | v2 | 300 | 192 | 25 | 83 | 68.2% | +132 (+94 to +174) |
 | v4 | Passed, isolated and doubled pawns, mobility, king safety, bishop pair, rook files | v3 | 300 | 180 | 43 | 77 | 67.2% | +124 (+87 to +164) |
+| v5 | Pawn shield removed: no benefit in 1900 games, see below | v4 | | | | | | not worse |
 
 ## Single features
 
@@ -44,3 +45,4 @@ Each feature is tested by playing the version that has it against a copy without
 | v4 | Pawn structure, more games | 1000 | 418 | 204 | 378 | 52.0% | +14 (-5 to +33) | yes, probably helps |
 | v4 | Pawn shield | 300 | 121 | 54 | 125 | 49.3% | -5 (-40 to +31) | see next rows |
 | v4 | Pawn shield, more games | 1000 | 384 | 201 | 415 | 48.4% | -11 (-30 to +8) | see next row |
+| v4 | Pawn shield, 100 ms per move | 600 | 213 | 152 | 235 | 48.2% | -13 (-37 to +11) | no, removed in v5 |

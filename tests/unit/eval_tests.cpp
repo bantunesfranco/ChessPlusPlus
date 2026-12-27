@@ -125,8 +125,6 @@ void test_kings() {
     // With the pieces on, the king belongs behind its pawns
     prefers("r1bq1rk1/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPP1PPP/R1BQ1RK1 w -",
             "r1bq1rk1/pppp1ppp/2n2n2/4p3/4P3/2N1KN2/PPPP1PPP/R1BQ1R2 w -", "Castled king over a king in the centre");
-    prefers("r1bq1rk1/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPP1PPP/R1BQ1RK1 w -",
-            "r1bq1rk1/pppp1ppp/2n2n2/4p3/4PPPP/2N2N2/PPPP4/R1BQ1RK1 w -", "Pawn shield over advanced pawns");
     // and in the endgame it should help
     prefers("4k3/p7/8/8/3K4/8/P7/8 w -", "4k3/p7/8/8/8/8/P7/K7 w -", "Active king in the endgame");
 }

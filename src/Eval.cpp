@@ -51,7 +51,6 @@ namespace chess
             constexpr Mobility QUEEN_MOBILITY = {{1, 2}, 14};
 
             // King safety
-            constexpr Term MISSING_SHIELD_PAWN = {-15, 0};
             constexpr int KNIGHT_ATTACK = 2, BISHOP_ATTACK = 2, ROOK_ATTACK = 3, QUEEN_ATTACK = 5;
             constexpr int MAX_KING_ATTACK = 300;
 
@@ -143,24 +142,6 @@ namespace chess
                 return total;
             }
 
-            Term evaluate_king_shelter(const Position& pos, const Color us)
-            {
-                const int king = lsb(pos.pieces[(int)us][(int)PieceType::KING]);
-                const Bitboard pawns = pos.pieces[(int)us][(int)PieceType::PAWN];
-
-                // The two ranks in front of the king, on its file and the ones beside it
-                const Bitboard front = us == Color::WHITE ? 0xFFFFULL << 8 : 0xFFFFULL << 40;
-                const Bitboard home = us == Color::WHITE ? 0xFFFFULL : 0xFFFFULL << 48;
-                const Bitboard files = file_of(king) | adjacent_files(king);
-                // Away from its first two ranks the king is not sheltered at all
-                const Bitboard shield = (1ULL << king) & home ? pawns & front & ranks_ahead(king, us) : 0;
-
-                Term total;
-                for (int file = 0; file < 8; ++file)
-                    if ((files & (FILE_A << file)) && !(shield & (FILE_A << file))) total += MISSING_SHIELD_PAWN;
-                return total;
-            }
-
             Term evaluate_side(const Position& pos, const Color us, const PieceSquareTables& pst)
             {
                 Term total;
@@ -174,7 +155,6 @@ namespace chess
                 }
                 total += evaluate_pawns(pos, us);
                 total += evaluate_pieces(pos, us);
-                total += evaluate_king_shelter(pos, us);
                 return total;
             }
         }
