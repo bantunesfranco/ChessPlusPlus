@@ -104,7 +104,8 @@ void test_draw_detection() {
 void test_features_agree() {
     std::cout << "\n=== Testing Feature Switches ===" << std::endl;
 
-    // Move ordering and the transposition table change speed, not the score.
+    // Move ordering and the transposition table change speed, not the score. That holds
+    // only without selective search, which skips moves based on what it has seen so far.
     const char* fens[] = {
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
@@ -113,8 +114,8 @@ void test_features_agree() {
     for (const char* fen : fens) {
         Board board;
         board.load_fen(fen);
-        Engine full;
-        Engine plain{SearchConfig{.use_transposition_table = false}};
+        Engine full{SearchConfig{.use_selective_search = false}};
+        Engine plain{SearchConfig{.use_transposition_table = false, .use_selective_search = false}};
         const SearchResult a = full.find_best_move(board, {.depth = 3});
         const SearchResult b = plain.find_best_move(board, {.depth = 3});
         std::cout << a.score << " in " << a.nodes_searched << " nodes, " << b.score << " in "
@@ -123,11 +124,33 @@ void test_features_agree() {
     }
 
     Board board;
-    Engine unordered{SearchConfig{.use_move_ordering = false}};
-    Engine ordered;
+    Engine unordered{SearchConfig{.use_move_ordering = false, .use_selective_search = false}};
+    Engine ordered{SearchConfig{.use_selective_search = false}};
     assert(unordered.find_best_move(board, {.depth = 3}).score == ordered.find_best_move(board, {.depth = 3}).score);
     Engine no_quiescence{SearchConfig{.use_quiescence_search = false}};
     assert(no_quiescence.find_best_move(board, {.depth = 2}).best_move);
+}
+
+void test_selective_search() {
+    std::cout << "\n=== Testing Selective Search ===" << std::endl;
+
+    // Same depth with far less work
+    Board board;
+    board.load_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3");
+    Engine selective;
+    Engine exhaustive{SearchConfig{.use_selective_search = false}};
+    const uint64_t few = selective.find_best_move(board, {.depth = 6}).nodes_searched;
+    const uint64_t many = exhaustive.find_best_move(board, {.depth = 6}).nodes_searched;
+    std::cout << few << " nodes instead of " << many << std::endl;
+    assert(few * 2 < many);
+
+    // Zugzwang: Black loses only because it has to move, so passing must not be tried
+    board.load_fen("3k4/3P4/4K3/8/8/8/8/8 b - - 0 1");  // 1...Kc7 2.Ke7 and queens
+    assert(Engine().find_best_move(board, {.depth = 8}).score < -500);
+
+    // Taking the last pawn is stalemate, which has to be noticed at the search horizon
+    board.load_fen("7k/5p2/7K/8/8/8/8/5Q2 w - - 0 1");
+    assert(Engine().find_best_move(board, {.depth = 1}).best_move->to_uci() != "f1f7");
 }
 
 void test_stop_token() {
@@ -209,7 +232,7 @@ void test_analysis() {
     MoveList legal;
     board.generate_moves(legal);
 
-    Engine engine;
+    Engine engine{SearchConfig{.use_selective_search = false}};
     const Engine::Analysis analysis = engine.analyze(board, 3);
     assert(analysis.depth == 3);
     assert(analysis.move_scores.size() == legal.size());
@@ -222,7 +245,7 @@ void test_analysis() {
     for (const auto& [move, score] : analysis.move_scores) {
         Board next = board;
         next.make_move(move);
-        Engine fresh;
+        Engine fresh{SearchConfig{.use_selective_search = false}};
         assert(score == -fresh.find_best_move(next, {.depth = 2}).score);
     }
 
@@ -270,6 +293,7 @@ int main() {
         test_finished_games();
         test_draw_detection();
         test_features_agree();
+        test_selective_search();
         test_limits();
         test_stop_token();
         test_stop();

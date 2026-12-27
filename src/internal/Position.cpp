@@ -1,5 +1,6 @@
 #include "internal/Position.hpp"
 
+#include <algorithm>
 #include <array>
 
 #include "internal/ZobristHasher.hpp"
@@ -51,10 +52,11 @@ namespace chess::internal {
             }
         }
 
-        void generate_pawn_moves(const Position& pos, MoveList& moves) {
+        void generate_pawn_moves(const Position& pos, const bool tactical_only, MoveList& moves) {
             const Color us = pos.side_to_move;
             const int direction = us == Color::WHITE ? 8 : -8;
             const int start_rank = us == Color::WHITE ? 1 : 6;
+            const int promoting_rank = us == Color::WHITE ? 6 : 1;
 
             Bitboard pawns = pos.pieces[(int)us][(int)PieceType::PAWN];
             while (pawns) {
@@ -62,7 +64,8 @@ namespace chess::internal {
                 const auto from = (Square)sq;
 
                 // Pawns never stand on the last rank, so there is always a square ahead
-                if (const auto to = (Square)(sq + direction); !get_bit(pos.occupancy_all, to)) {
+                if (const auto to = (Square)(sq + direction);
+                    !get_bit(pos.occupancy_all, to) && (!tactical_only || square_rank(from) == promoting_rank)) {
                     add_pawn_move(from, to, false, moves);
                     if (const auto double_to = (Square)(sq + 2 * direction);
                         square_rank(from) == start_rank && !get_bit(pos.occupancy_all, double_to))
@@ -192,16 +195,25 @@ namespace chess::internal {
         pos.zobrist_hash ^= state_hash(pos);
     }
 
-    void generate_pseudo_legal_moves(const Position& pos, MoveList& moves) {
+    void apply_null_move(Position& pos) {
+        pos.zobrist_hash ^= state_hash(pos);
+        pos.en_passant_square = Square::INVALID;
+        pos.halfmove_clock = 0;  // positions before the pass cannot be repeated after it
+        pos.side_to_move = opposite(pos.side_to_move);
+        pos.zobrist_hash ^= state_hash(pos);
+    }
+
+    static void generate(const Position& pos, const bool tactical_only, MoveList& moves) {
         moves.clear();
-        generate_pawn_moves(pos, moves);
+        generate_pawn_moves(pos, tactical_only, moves);
 
         const auto& pieces = pos.pieces[(int)pos.side_to_move];
+        const Bitboard targets = tactical_only ? pos.occupancy[(int)opposite(pos.side_to_move)] : ~0ULL;
         const auto generate = [&](const PieceType type, const auto& attacks) {
             Bitboard bb = pieces[(int)type];
             while (bb) {
                 const auto from = (Square)pop_lsb(bb);
-                add_moves(pos, from, attacks(from), moves);
+                add_moves(pos, from, attacks(from) & targets, moves);
             }
         };
         generate(PieceType::KNIGHT, [](const Square sq) { return KNIGHT_ATTACKS[(int)sq]; });
@@ -209,7 +221,21 @@ namespace chess::internal {
         generate(PieceType::ROOK, [&](const Square sq) { return rook_attacks(sq, pos.occupancy_all); });
         generate(PieceType::QUEEN, [&](const Square sq) { return queen_attacks(sq, pos.occupancy_all); });
         generate(PieceType::KING, [](const Square sq) { return KING_ATTACKS[(int)sq]; });
-        generate_castling_moves(pos, moves);
+        if (!tactical_only) generate_castling_moves(pos, moves);
+    }
+
+    void generate_pseudo_legal_moves(const Position& pos, MoveList& moves) {
+        generate(pos, false, moves);
+    }
+
+    void generate_pseudo_legal_tactical_moves(const Position& pos, MoveList& moves) {
+        generate(pos, true, moves);
+    }
+
+    bool has_legal_move(const Position& pos) {
+        MoveList moves;
+        generate_pseudo_legal_moves(pos, moves);
+        return std::ranges::any_of(moves, [&](const Move move) { return keeps_king_safe(pos, move); });
     }
 
     bool keeps_king_safe(const Position& pos, const Move move) {

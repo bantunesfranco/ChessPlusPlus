@@ -26,12 +26,6 @@ namespace chess {
             return std::nullopt;
         }
 
-        bool has_legal_move(const internal::Position& pos) {
-            MoveList moves;
-            internal::generate_pseudo_legal_moves(pos, moves);
-            return std::ranges::any_of(moves, [&](const Move move) { return internal::keeps_king_safe(pos, move); });
-        }
-
     }  // namespace
 
     Board::Board() : impl(std::make_unique<Impl>()) {}
@@ -166,11 +160,11 @@ namespace chess {
     }
 
     bool Board::is_checkmate() const {
-        return is_in_check() && !has_legal_move(impl->position);
+        return is_in_check() && !internal::has_legal_move(impl->position);
     }
 
     bool Board::is_stalemate() const {
-        return !is_in_check() && !has_legal_move(impl->position);
+        return !is_in_check() && !internal::has_legal_move(impl->position);
     }
 
     bool Board::is_50_move_draw() const {
@@ -192,7 +186,7 @@ namespace chess {
     }
 
     std::optional<double> Board::game_result() const {
-        if (!has_legal_move(impl->position)) {
+        if (!internal::has_legal_move(impl->position)) {
             if (!is_in_check()) return 0.5;
             // If white is to move and in checkmate, black won
             return side_to_move() == Color::WHITE ? 0.0 : 1.0;

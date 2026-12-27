@@ -49,6 +49,7 @@ struct SearchConfig {
     bool use_transposition_table = true;
     bool use_quiescence_search = true;
     bool use_move_ordering = true;
+    bool use_selective_search = true;  // look less deeply at moves that are unlikely to matter
     std::function<void(const SearchResult&)> on_iteration_complete = nullptr;
 };
 

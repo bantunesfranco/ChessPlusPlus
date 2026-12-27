@@ -52,9 +52,17 @@ namespace chess::internal {
     /// Play a move from generate_pseudo_legal_moves
     void apply_move(Position& pos, Move move);
 
+    /// Pass the turn, which is never legal but useful in search
+    void apply_null_move(Position& pos);
+
     /// Moves that follow the rules for the piece but may leave the king in check
     void generate_pseudo_legal_moves(const Position& pos, MoveList& moves);
     void generate_legal_moves(const Position& pos, MoveList& moves);
+
+    /// Only captures and promotions, pseudo-legal
+    void generate_pseudo_legal_tactical_moves(const Position& pos, MoveList& moves);
+
+    [[nodiscard]] bool has_legal_move(const Position& pos);
 
     /// Does this pseudo-legal move keep the king out of check?
     [[nodiscard]] bool keeps_king_safe(const Position& pos, Move move);
