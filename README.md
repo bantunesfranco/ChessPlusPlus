@@ -41,7 +41,7 @@ forge -m gui/project.toml run -p release     # the board
 
 The board plays human against engine, engine against engine or two humans, and shows what
 the engines think. It has its own manifest, so building the library does not fetch its
-dependencies (Dear ImGui, GLFW and stb). GLFW needs CMake and the X11 development
+dependencies (Dear ImGui, GLFW, NanoSVG and stb). GLFW needs CMake and the X11 development
 packages. Programs in `engines/` can be chosen as opponents: copy `chess-uci` there under
 another name to keep a version to compare with.
 

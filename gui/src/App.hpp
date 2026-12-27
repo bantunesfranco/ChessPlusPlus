@@ -11,15 +11,16 @@
 #include "imgui.h"
 
 #include "Game.hpp"
+#include "Pieces.hpp"
 #include "UciEngine.hpp"
 
 /// Everything inside the window: decides whose turn it is to think and draws one frame
 class App {
 public:
-    /// Textures are in the order of chess::Piece. Engines are the programs to choose from.
-    App(const std::array<ImTextureID, 12>& piece_textures, std::vector<std::filesystem::path> engines);
+    /// Engines are the programs to choose from
+    App(Pieces& pieces, std::vector<std::filesystem::path> engines);
 
-    /// Apply engine moves and start engines that are due
+    /// Apply engine moves and start engines that are due. Call between frames.
     void update();
     void draw();
 
@@ -32,7 +33,7 @@ private:
         int thought_at = 0;     // ply of the position its last search was about
     };
 
-    std::array<ImTextureID, 12> piece_textures;
+    Pieces& pieces;
     std::vector<std::filesystem::path> engines;
 
     Game game;
@@ -42,6 +43,7 @@ private:
     bool paused = false;
     bool step = false;       // play one engine move although paused
     bool flipped = false;
+    int text_size = 18;
     Clock::time_point last_move_time = Clock::now();
     std::string message;     // last problem, shown until the next action
 

@@ -26,6 +26,12 @@ files          = ["src/Board.cpp", "src/Eval.cpp", "src/Move.cpp", "src/Search.c
 include.public = ["include"]
 include        = ["src"]
 
+[dependency.nanosvg]
+git            = "https://github.com/memononen/nanosvg"
+rev            = "master"   # has no releases; project.lock pins the commit
+kind           = "header-only"
+include.public = ["src"]
+
 [dependency.stb]
 git            = "https://github.com/nothings/stb"
 rev            = "master"   # has no releases; project.lock pins the commit
@@ -60,7 +66,7 @@ deps.public    = ["chess-engine"]
 
 [bin.chess-gui]
 sources = ["src/*.cpp"]
-deps    = ["gui-core", "glfw", "imgui", "stb"]
+deps    = ["gui-core", "glfw", "imgui", "nanosvg", "stb"]
 
 # Tests check with assert(), so they undo the release profile's NDEBUG.
 [test.unit]

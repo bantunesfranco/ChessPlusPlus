@@ -37,8 +37,8 @@ std::string count_text(const uint64_t n) {
 
 }  // namespace
 
-App::App(const std::array<ImTextureID, 12>& piece_textures, std::vector<std::filesystem::path> engines)
-    : piece_textures(piece_textures), engines(std::move(engines)) {
+App::App(Pieces& pieces, std::vector<std::filesystem::path> engines)
+    : pieces(pieces), engines(std::move(engines)) {
     if (this->engines.empty())
         message = "No engine found. Build one with: forge build -p release";
     else
@@ -115,6 +115,9 @@ void App::try_move(const Square from, const Square to) {
 }
 
 void App::update() {
+    // ImGui undoes changes made while a frame is being drawn
+    ImGui::GetStyle().FontSizeBase = (float)text_size;
+
     const Color side = game.latest().side_to_move();
     Player& mover = player(side);
     if (!mover.engine) return;
@@ -154,6 +157,7 @@ void App::draw_board(const float size) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float cell = std::floor(size / 8);
     const Board& board = game.viewed();
+    pieces.set_size((int)std::lround(cell * ImGui::GetIO().DisplayFramebufferScale.x));
 
     const auto corner = [&](const Square sq) {
         const int column = flipped ? 7 - square_file(sq) : square_file(sq);
@@ -171,7 +175,7 @@ void App::draw_board(const float size) {
         draw->AddRectFilled(at, {at.x + cell, at.y + cell}, color);
     };
     const auto draw_piece = [&](const Piece piece, const ImVec2 at) {
-        draw->AddImage(piece_textures[(int)piece], at, {at.x + cell, at.y + cell});
+        draw->AddImage(pieces.texture(piece), at, {at.x + cell, at.y + cell});
     };
 
     // Input first, so that this frame already shows what it did
@@ -291,7 +295,7 @@ void App::draw_promotion_choice() {
     for (const PieceType type : {PieceType::QUEEN, PieceType::ROOK, PieceType::BISHOP, PieceType::KNIGHT}) {
         const Piece piece = make_piece(game.viewed().side_to_move(), type);
         ImGui::PushID((int)type);
-        if (ImGui::ImageButton("piece", piece_textures[(int)piece], {size, size}, {0, 0}, {1, 1}, {0.7f, 0.6f, 0.5f, 1})) {
+        if (ImGui::ImageButton("piece", pieces.texture(piece), {size, size}, {0, 0}, {1, 1}, {0.7f, 0.6f, 0.5f, 1})) {
             play(Move(promotion.from(), promotion.to(), MoveFlag::PROMOTION, type));
             ImGui::CloseCurrentPopup();
         }
@@ -332,6 +336,7 @@ void App::draw_players() {
     ImGui::SliderInt("Thinking time", &think_ms, 10, 10000, "%d ms", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderInt("Slowest pace", &pause_ms, 0, 3000, "%d ms", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetItemTooltip("Shortest time between two moves, so that engine games can be followed");
+    if (ImGui::InputInt("Text size", &text_size)) text_size = std::clamp(text_size, 12, 32);
 }
 
 void App::draw_controls() {

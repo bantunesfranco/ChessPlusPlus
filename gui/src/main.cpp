@@ -2,7 +2,6 @@
 //
 // --screenshot FILE SECONDS runs without showing a window, for checking how it looks.
 #include <algorithm>
-#include <array>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -13,20 +12,17 @@
 
 #include <unistd.h>
 
-#define GLFW_INCLUDE_GLEXT
 #include <GLFW/glfw3.h>
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_PNG
-#include "stb_image.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
 #include "App.hpp"
+#include "Pieces.hpp"
 
 namespace fs = std::filesystem;
 
@@ -53,33 +49,6 @@ std::vector<fs::path> find_engines() {
     std::ranges::sort(saved);
     engines.insert(engines.end(), saved.begin(), saved.end());
     return engines;
-}
-
-ImTextureID load_texture(const fs::path& path) {
-    int width = 0, height = 0;
-    unsigned char* pixels = stbi_load(path.c_str(), &width, &height, nullptr, 4);
-    if (!pixels) throw std::runtime_error("Cannot load " + path.string());
-    GLuint texture = 0;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    stbi_image_free(pixels);
-    return (ImTextureID)texture;
-}
-
-std::array<ImTextureID, 12> load_pieces() {
-    const fs::path directory = find_upwards("assets/pieces");
-    if (directory.empty()) throw std::runtime_error("Cannot find the piece images in assets/pieces");
-    std::array<ImTextureID, 12> textures{};
-    for (int i = 0; i < 12; ++i) {
-        const std::string name = std::string(i < 6 ? "w" : "b") + "pnbrqk"[i % 6] + ".png";
-        textures[i] = load_texture(directory / name);
-    }
-    return textures;
 }
 
 void save_screenshot(const std::string& path, const int width, const int height) {
@@ -115,7 +84,7 @@ void run(const std::vector<std::string>& arguments) {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
     glfwWindowHint(GLFW_VISIBLE, screenshot.empty());
     const float scale = std::max(ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor()), 1.0f);
-    GLFWwindow* window = glfwCreateWindow((int)(1180 * scale), (int)(780 * scale), "chess++", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow((int)(1300 * scale), (int)(840 * scale), "chess++", nullptr, nullptr);
     if (!window) throw std::runtime_error("Cannot create a window with OpenGL 3.3");
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
@@ -125,7 +94,6 @@ void run(const std::vector<std::string>& arguments) {
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
     style.ScaleAllSizes(scale);
-    style.FontSizeBase = 16;
     style.FontScaleDpi = scale;
     style.FrameRounding = 4 * scale;
     ImGui::GetIO().Fonts->AddFontDefaultVector();
@@ -133,7 +101,10 @@ void run(const std::vector<std::string>& arguments) {
     ImGui_ImplOpenGL3_Init("#version 330 core");
 
     {
-        App app(load_pieces(), engines);
+        const fs::path directory = find_upwards("assets/pieces");
+        if (directory.empty()) throw std::runtime_error("Cannot find the piece images in assets/pieces");
+        Pieces pieces(directory);
+        App app(pieces, engines);
         while (!glfwWindowShouldClose(window)) {
             // Wake up now and then even without input, because engines have news
             glfwWaitEventsTimeout(1.0 / 30);
@@ -157,7 +128,7 @@ void run(const std::vector<std::string>& arguments) {
             }
             glfwSwapBuffers(window);
         }
-    }  // stops the engines
+    }  // stops the engines and frees the textures
 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();

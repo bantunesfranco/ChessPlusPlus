@@ -11,6 +11,11 @@ git = "https://github.com/ocornut/imgui"
 rev = "v1.93.1"
 commit = "1ddd7ee13d12cf2663ca175141e38398fab39711"
 
+[dependency.nanosvg]
+git = "https://github.com/memononen/nanosvg"
+rev = "master"
+commit = "239e102ec2c691f2902e20ace2ed36ee4a35cfe6"
+
 [dependency.stb]
 git = "https://github.com/nothings/stb"
 rev = "master"
