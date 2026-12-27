@@ -9,6 +9,8 @@ confidence interval; a range that includes 0 means the change is not proven eith
 Such short games exaggerate differences, so compare rows with each other rather than
 with ratings elsewhere.
 
+v9 was measured with a clock of 2 seconds plus 20 ms per move instead.
+
 **How to run one** (POSIX only):
 
 ```sh
@@ -17,7 +19,8 @@ forge build -p release                                              # after it
 build/release/bin/chess-match build/release/bin/chess-uci /tmp/old 300 15 7
 ```
 
-The arguments are the number of games, milliseconds per move and games at once. Keep one
+The arguments are the number of games, milliseconds per move (or a clock such as
+`3000+30`) and games at once. Keep one
 processor core free. For a small effect, play 1000 games or more.
 
 ## Versions
@@ -32,6 +35,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v6 | Transposition table: buckets, ageing, 16-byte entries, used in capture search, prefetching | v4 (same evaluation) | 1000 | 436 | 223 | 341 | 54.8% | +33 (+14 to +52) |
 | v7 | Magic bitboards, pruning, exchange evaluation, better history (parts below) | v6 | 600 | 439 | 95 | 66 | 81.1% | +253 (+224 to +285) |
 | v8 | Evaluation weights tuned on 12,000 of v7's own games | v7 | 1000 | 570 | 193 | 237 | 66.6% | +120 (+100 to +141) |
+| v9 | Spends its clock where it matters (games with a clock only) | v8 | 600 | 260 | 196 | 144 | 59.7% | +68 (+45 to +91) |
 
 ## Single features
 
@@ -90,3 +94,13 @@ depth 7. Error is on positions that were kept out of the fit; the hand-made weig
 
 The first set liked a king on a1 in endgames, a fluke of a few games. Mirroring removes
 that at no cost.
+
+## Time management
+
+Forced moves are played at once, settled ones early, and unclear ones get up to four times
+the usual share of the clock. No game was lost on time.
+
+| Clock per side | Against | Games | W | D | L | Score | Elo (95% range) |
+|---|---|---|---|---|---|---|---|
+| 2 s + 20 ms per move | v8 | 600 | 260 | 196 | 144 | 59.7% | +68 (+45 to +91) |
+| 6 s + 60 ms per move | v8 | 200 | 80 | 65 | 55 | 56.2% | +44 (+4 to +84) |

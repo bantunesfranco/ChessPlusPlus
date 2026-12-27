@@ -29,10 +29,16 @@ constexpr milliseconds MOVE_OVERHEAD{50};
 // Moves the game is assumed to last when the GUI does not say
 constexpr int EXPECTED_MOVES_TO_GO = 30;
 
-milliseconds time_for_move(const milliseconds remaining, const milliseconds increment, const int moves_to_go) {
-    const milliseconds budget = remaining / std::clamp(moves_to_go, 1, EXPECTED_MOVES_TO_GO) + increment * 3 / 4;
+/// Share out the clock: a time to aim for, and a limit for moves that need more thought
+void set_clock_limits(SearchLimits& limits, const milliseconds remaining, const milliseconds increment,
+                      const int moves_to_go) {
     const milliseconds available = std::max(remaining - MOVE_OVERHEAD, milliseconds(1));
-    return std::clamp(budget, milliseconds(1), available);
+    const milliseconds budget = remaining / std::clamp(moves_to_go, 1, EXPECTED_MOVES_TO_GO) + increment * 3 / 4;
+    limits.target = std::clamp(budget, milliseconds(1), available);
+
+    // Never spend most of the clock on one move, unless it is the last before new time
+    const milliseconds most = moves_to_go == 1 ? available : std::max(available / 3, *limits.target);
+    limits.time = std::clamp(*limits.target * 4, *limits.target, most);
 }
 
 std::string score_to_uci(const Score score) {
@@ -161,7 +167,7 @@ private:
             else if (word == (white ? "wtime" : "btime")) remaining = milliseconds(number);
             else if (word == (white ? "winc" : "binc")) increment = milliseconds(std::max(number, 0LL));
         }
-        if (remaining && !limits.time) limits.time = time_for_move(*remaining, increment, moves_to_go);
+        if (remaining && !limits.time) set_clock_limits(limits, *remaining, increment, moves_to_go);
         if (infinite) limits = {.depth = MAX_DEPTH};
         if (!limits.time && !limits.depth) infinite = true;  // a bare "go" has no end either
         if (infinite) limits.depth = MAX_DEPTH;

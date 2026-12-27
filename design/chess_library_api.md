@@ -537,6 +537,11 @@ inline constexpr int MAX_DEPTH = 64;
 struct SearchLimits {
     std::optional<int> depth = std::nullopt;                       // 1 to MAX_DEPTH
     std::optional<std::chrono::milliseconds> time = std::nullopt;  // depth 1 always completes
+
+    /// For games with a clock, needs `time` as well: aim for about this long. The search
+    /// takes less when the move is clear and more, up to `time`, when it is not.
+    std::optional<std::chrono::milliseconds> target = std::nullopt;
+
     std::stop_token stop = {};  // for std::jthread; works even before the search begins
 };
 

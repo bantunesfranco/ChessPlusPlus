@@ -198,6 +198,36 @@ void test_limits() {
     assert(engine.find_best_move(board, {.depth = 2}).nodes_searched == first);
 }
 
+void test_target_time() {
+    std::cout << "\n=== Testing Target Time ===" << std::endl;
+
+    const auto elapsed = [](const char* fen, const SearchLimits& limits) {
+        Board board;
+        board.load_fen(fen);
+        Engine engine;
+        const auto start = std::chrono::steady_clock::now();
+        const SearchResult result = engine.find_best_move(board, limits);
+        assert(result.best_move && result.depth >= 1);
+        return std::chrono::steady_clock::now() - start;
+    };
+    const char* middlegame = "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 w - - 0 9";
+
+    // A single legal move needs no thought, and neither does a mate that was found
+    assert(elapsed("7k/8/8/8/8/8/6q1/7K w - - 0 1", {.time = 20s, .target = 10s}) < 2s);
+    assert(elapsed("6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1", {.time = 20s, .target = 10s}) < 2s);
+
+    // Otherwise the target steers the time and the limit is never passed. The bounds
+    // are generous because the machine may be busy.
+    assert(elapsed(middlegame, {.time = 20s, .target = 200ms}) < 3s);
+    assert(elapsed(middlegame, {.time = 100ms, .target = 10s}) < 2s);
+
+    // A target alone does not make sense without a limit to go with it
+    bool thrown = false;
+    try { (void)elapsed(middlegame, {.target = 100ms}); }
+    catch (const std::invalid_argument&) { thrown = true; }
+    assert(thrown);
+}
+
 void test_stop() {
     std::cout << "\n=== Testing Stop ===" << std::endl;
 
@@ -301,6 +331,7 @@ int main() {
         test_selective_search();
         test_limits();
         test_stop_token();
+        test_target_time();
         test_stop();
         test_callbacks();
         test_analysis();

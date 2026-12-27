@@ -104,6 +104,8 @@ void test_time_control() {
     assert(elapsed("position startpos moves e2e4\ngo wtime 600000 btime 3000\n") < 1500);  // and Black's
     assert(elapsed("go wtime 1 btime 1\n") < 1000);
     assert(elapsed("go wtime -50 btime 1\n") < 1000);
+    // With an hour on the clock, a forced move is still played at once
+    assert(elapsed("position fen 7k/8/8/8/8/8/6q1/7K w - - 0 1\ngo wtime 3600000 btime 3600000\n") < 2000);
     assert(elapsed("go wtime 1000 btime 1000 movestogo 1\n") < 2000);
 }
 

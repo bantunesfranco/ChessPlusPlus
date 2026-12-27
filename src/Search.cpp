@@ -162,6 +162,42 @@ Score score_from_tt(const Score score, const int ply) {
     return score > 0 ? score - ply : score + ply;
 }
 
+/// Decides after every completed depth whether the search has done enough, when it was
+/// given a target time
+class TimeManager {
+public:
+    TimeManager(const std::chrono::milliseconds target, const size_t legal_moves)
+        : target(std::chrono::duration<double>(target).count()), only_move(legal_moves == 1) {}
+
+    bool enough(const SearchResult& result) {
+        if (only_move) return true;
+        // Searching deeper cannot improve on a mate that is within the searched depth
+        if (is_mate(result.score) && CHECKMATE - std::abs(result.score) <= result.depth) return true;
+
+        stable_depths = result.best_move == best_move ? stable_depths + 1 : 0;
+        double share = MAX_SHARE - SHARE_PER_STABLE_DEPTH * std::min(stable_depths, MAX_STABLE_DEPTHS);
+        if (result.depth > 1 && result.score < score - SCORE_DROP) share *= DROP_FACTOR;
+        best_move = result.best_move;
+        score = result.score;
+        return result.search_time >= target * share;
+    }
+
+private:
+    // The next depth usually takes longer than all before it, so the search has to stop
+    // well before the target to meet it on average
+    static constexpr double MAX_SHARE = 1.1;
+    static constexpr double SHARE_PER_STABLE_DEPTH = 0.12;
+    static constexpr int MAX_STABLE_DEPTHS = 6;
+    static constexpr Score SCORE_DROP = 25;
+    static constexpr double DROP_FACTOR = 1.5;
+
+    double target;  // seconds
+    bool only_move;
+    std::optional<Move> best_move;
+    Score score = 0;
+    int stable_depths = 0;
+};
+
 struct RootMove {
     Move move;
     Score score = 0;
@@ -596,6 +632,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
         throw std::invalid_argument("Search depth must be between 1 and " + std::to_string(MAX_DEPTH));
     if (limits.time && limits.time->count() < 0)
         throw std::invalid_argument("Search time cannot be negative");
+    if (limits.target && !limits.time) throw std::invalid_argument("A target time needs a time limit as well");
 
     const Clock::time_point start = Clock::now();
     std::optional<std::chrono::milliseconds> time = limits.time;
@@ -634,6 +671,9 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
     result.score = internal::evaluate(root, pst);
     result.pv = {moves[0]};
 
+    std::optional<TimeManager> manager;
+    if (limits.target) manager.emplace(*limits.target, moves.size());
+
     const int max_depth = limits.depth.value_or(MAX_DEPTH);
     for (int depth = 1; depth <= max_depth; ++depth) {
         // Expect about the same score as before: a narrow window is faster to search,
@@ -669,6 +709,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
         if (config.on_iteration_complete) config.on_iteration_complete(result);
         if (progress_callback) progress_callback(depth, nodes);
 
+        if (manager && manager->enough(result)) break;
         if (time) {
             deadline = start + *time;
             if (Clock::now() >= *deadline) break;

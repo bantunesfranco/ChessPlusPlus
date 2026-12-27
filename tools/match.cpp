@@ -1,6 +1,9 @@
 // Plays a match between two versions of the engine, to measure whether a change helps.
 //
-//     chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1] [hash MB=16]
+//     chess-match NEW OLD [games=300] [time=15] [games at once=4] [seed=1] [hash MB=16]
+//
+// The time is in milliseconds: either per move, or on the clock for the whole game plus an
+// increment per move, such as 3000+30. Running out of time loses the game.
 //
 // NEW and OLD are UCI programs. Keep a copy of build/release/bin/chess-uci before
 // changing the engine, then play the new build against it. Every random opening is
@@ -12,6 +15,7 @@
 // Needs a POSIX system.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -117,8 +121,28 @@ std::vector<Opening> random_openings(const size_t count, const unsigned seed) {
     return openings;
 }
 
+struct TimeControl {
+    int per_move = 0;   // milliseconds, or 0 to play with a clock
+    int clock = 0;
+    int increment = 0;
+};
+
+TimeControl parse_time(const std::string& text) {
+    TimeControl time;
+    char rest = 0;
+    if (std::sscanf(text.c_str(), "%d+%d%c", &time.clock, &time.increment, &rest) == 2 && time.clock > 0 && time.increment >= 0)
+        return time;
+    time = {};
+    if (std::sscanf(text.c_str(), "%d%c", &time.per_move, &rest) == 1 && time.per_move > 0) return time;
+    throw std::invalid_argument("Not a time: " + text);
+}
+
+std::atomic<int> time_losses = 0;
+
 /// 1.0 if White wins, 0.5 for a draw, 0.0 if Black wins
-double play(EngineProcess& white, EngineProcess& black, const Opening& opening, const std::string& go) {
+double play(EngineProcess& white, EngineProcess& black, const Opening& opening, const TimeControl& time) {
+    using Clock = std::chrono::steady_clock;
+    double clocks[2] = {(double)time.clock, (double)time.clock};  // milliseconds, by color
     Board board;
     std::string position = "position startpos moves";
     for (const Move move : opening) {
@@ -131,9 +155,25 @@ double play(EngineProcess& white, EngineProcess& black, const Opening& opening, 
     for (int ply = 0; ply < MAX_GAME_PLIES; ++ply) {
         if (const auto result = board.game_result()) return *result;
         EngineProcess& engine = board.side_to_move() == Color::WHITE ? white : black;
+        double& clock = clocks[(int)board.side_to_move()];
+        const auto start = Clock::now();
         engine.send(position);
-        engine.send(go);
+        if (time.per_move) {
+            engine.send("go movetime " + std::to_string(time.per_move));
+        } else {
+            const std::string increment = std::to_string(time.increment);
+            engine.send("go wtime " + std::to_string((int)clocks[0]) + " btime " + std::to_string((int)clocks[1]) +
+                        " winc " + increment + " binc " + increment);
+        }
         const std::string move = engine.wait_for("bestmove");
+        if (!time.per_move) {
+            clock -= std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            if (clock < 0) {
+                ++time_losses;
+                return board.side_to_move() == Color::WHITE ? 0 : 1;
+            }
+            clock += time.increment;
+        }
         board.make_move(Move::from_uci(move));  // throws if illegal
         position += " " + move;
     }
@@ -162,12 +202,12 @@ int number_argument(const int argc, char** argv, const int index, const int fall
 
 int main(int argc, char** argv) try {
     if (argc < 3) {
-        std::cerr << "Usage: chess-match NEW OLD [games=300] [ms per move=15] [games at once=4] [seed=1] [hash MB=16]\n";
+        std::cerr << "Usage: chess-match NEW OLD [games=300] [time=15 or 3000+30] [games at once=4] [seed=1] [hash MB=16]\n";
         return 2;
     }
     std::signal(SIGPIPE, SIG_IGN);  // a crashed engine is reported when reading from it
     const int games = (number_argument(argc, argv, 3, 300) + 1) / 2 * 2;  // two per opening
-    const std::string go = "go movetime " + std::to_string(number_argument(argc, argv, 4, 15));
+    const TimeControl time = parse_time(argc > 4 ? argv[4] : "15");
     const int workers = std::min(number_argument(argc, argv, 5, 4), games);
     const int hash_mb = number_argument(argc, argv, 7, 16);
     const std::vector<Opening> openings = random_openings(games / 2, number_argument(argc, argv, 6, 1));
@@ -182,8 +222,8 @@ int main(int argc, char** argv) try {
                 EngineProcess new_engine(argv[1], hash_mb), old_engine(argv[2], hash_mb);
                 for (int game; (game = next++) < games;) {
                     const bool new_is_white = game % 2 == 0;
-                    const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], go)
-                                                            : play(old_engine, new_engine, openings[game / 2], go);
+                    const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], time)
+                                                            : play(old_engine, new_engine, openings[game / 2], time);
                     const double score = new_is_white ? white_score : 1 - white_score;
                     ++(score == 1 ? wins : score == 0 ? losses : draws);
                 }
@@ -196,6 +236,7 @@ int main(int argc, char** argv) try {
     }
     if (!error.empty()) throw std::runtime_error(error);
     print_result(wins, draws, losses);
+    if (time_losses > 0) std::printf("%d games were lost on time\n", (int)time_losses);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "Error: " << e.what() << std::endl;
