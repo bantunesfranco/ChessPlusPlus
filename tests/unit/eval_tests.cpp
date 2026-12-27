@@ -114,8 +114,6 @@ void test_symmetry() {
 void test_pawns() {
     prefers("4k3/p7/8/4P3/8/8/8/4K3 w -", "4k3/3p4/8/4P3/8/8/8/4K3 w -", "Passed pawn over one held by a pawn");
     prefers("4k3/8/4P3/8/8/8/8/4K3 w -", "4k3/8/8/8/4P3/8/8/4K3 w -", "Passed pawn closer to promotion");
-    prefers("4k3/pppp4/8/8/8/8/3PP3/4K3 w -", "4k3/pppp4/8/8/8/8/2P1P3/4K3 w -", "Connected pawns over isolated pawns");
-    prefers("4k3/ppp5/8/8/8/8/PPP5/4K3 w -", "4k3/ppp5/8/8/8/P7/P1P5/4K3 w -", "Healthy pawns over doubled pawns");
 }
 
 void test_pieces() {

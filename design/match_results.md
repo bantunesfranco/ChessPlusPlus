@@ -30,6 +30,8 @@ processor core free. For a small effect, play 1000 games or more.
 | v4 | Passed, isolated and doubled pawns, mobility, king safety, bishop pair, rook files | v3 | 300 | 180 | 43 | 77 | 67.2% | +124 (+87 to +164) |
 | v5 | Pawn shield removed: no benefit in 1900 games, see below | v4 | | | | | | not worse |
 | v6 | Transposition table: buckets, ageing, 16-byte entries, used in capture search, prefetching | v4 (same evaluation) | 1000 | 436 | 223 | 341 | 54.8% | +33 (+14 to +52) |
+| v7 | Magic bitboards, pruning, exchange evaluation, better history (parts below) | v6 | 600 | 439 | 95 | 66 | 81.1% | +253 (+224 to +285) |
+| v8 | Evaluation weights tuned on 12,000 of v7's own games | v7 | 1000 | 570 | 193 | 237 | 66.6% | +120 (+100 to +141) |
 
 ## Single features
 
@@ -73,3 +75,18 @@ The parts of v7, each against the row above it (the first against v6), with 16 M
 | Pruning at low depth when far ahead or behind | 1000 | 412 | 220 | 368 | 52.2% | +15 (-4 to +34) | yes, probably helps |
 | Exchange evaluation: losing captures last or skipped | 1000 | 506 | 241 | 253 | 62.6% | +90 (+71 to +109) | yes |
 | History also learns from moves that failed | 1000 | 407 | 247 | 346 | 53.0% | +21 (+3 to +40) | yes |
+
+## Tuning
+
+`chess-tune` fitted the weights to 1,056,472 quiet positions from 12,000 games of v7 at
+depth 7. Error is on positions that were kept out of the fit; the hand-made weights had
+0.03206.
+
+| Weights | Error | Against | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|---|---|
+| Every square on its own | 0.03035 | v7 | 1000 | 556 | 184 | 260 | 64.8% | +106 (+86 to +127) | no |
+| Endgame squares mirrored left to right | 0.03035 | v7 | 1000 | 570 | 193 | 237 | 66.6% | +120 (+100 to +141) | yes, v8 |
+| The same | | row 1 | 750 | 283 | 187 | 280 | 50.2% | +1 (-20 to +23) | |
+
+The first set liked a king on a1 in endgames, a fluke of a few games. Mirroring removes
+that at no cost.

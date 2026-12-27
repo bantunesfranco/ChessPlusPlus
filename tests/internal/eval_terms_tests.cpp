@@ -1,0 +1,106 @@
+// Checks which features of a position the evaluation recognises. What they are worth is
+// left to the tuner, so these tests hold for any weights.
+#include <cassert>
+#include <iostream>
+#include <map>
+#include <string>
+#include <utility>
+
+#include "internal/EvalTerms.hpp"
+#include "internal/Fen.hpp"
+
+using namespace chess;
+using namespace chess::internal;
+
+namespace {
+
+/// Counts the terms of one side instead of adding them up
+struct Counter {
+    std::map<std::pair<const Term*, int>, int> counts;
+    int squares = 0;
+
+    template <size_t N>
+    void add(const std::array<Term, N>& table, const int index = 0) {
+        assert(index >= 0 && index < (int)N);
+        ++counts[{table.data(), index}];
+    }
+    void add_square(PieceType, Square, Color) { ++squares; }
+
+    template <size_t N>
+    int count(const std::array<Term, N>& table, const int index = 0) const {
+        const auto found = counts.find({table.data(), index});
+        return found == counts.end() ? 0 : found->second;
+    }
+    template <size_t N>
+    int total(const std::array<Term, N>& table) const {
+        int sum = 0;
+        for (int i = 0; i < (int)N; ++i) sum += count(table, i);
+        return sum;
+    }
+};
+
+Counter terms(const std::string& placement, const Color color = Color::WHITE) {
+    Counter counter;
+    visit_terms(parse_fen(placement + " w - - 0 1"), color, counter);
+    return counter;
+}
+
+void test_pawns() {
+    assert(terms("4k3/8/8/8/8/8/PPP5/4K3").total(ISOLATED_PAWN) == 0);
+    assert(terms("4k3/8/8/8/8/8/P1P1P2P/4K3").total(ISOLATED_PAWN) == 4);
+    assert(terms("4k3/8/8/8/8/P7/1P6/4K3").total(ISOLATED_PAWN) == 0);  // the rank does not matter
+    assert(terms("4k3/8/8/8/8/8/P6P/4K3").total(ISOLATED_PAWN) == 2);   // the board does not wrap around
+
+    assert(terms("4k3/8/8/8/8/P7/P7/4K3").total(DOUBLED_PAWN) == 1);
+    assert(terms("4k3/8/8/8/8/P7/1P6/4K3").total(DOUBLED_PAWN) == 0);
+
+    assert(terms("4k3/8/8/4P3/8/8/8/4K3").count(PASSED_PAWN, 4) == 1);
+    for (const char* held : {"4k3/4p3/8/4P3/8/8/8/4K3", "4k3/3p4/8/4P3/8/8/8/4K3", "4k3/5p2/8/4P3/8/8/8/4K3"})
+        assert(terms(held).total(PASSED_PAWN) == 0);
+    assert(terms("4k3/8/8/4P3/3p4/8/8/4K3").total(PASSED_PAWN) == 1);   // already past that one
+    assert(terms("4k3/7p/8/P7/8/8/8/4K3").total(PASSED_PAWN) == 1);
+    assert(terms("4k3/8/8/4P3/4P3/8/8/4K3").total(PASSED_PAWN) == 1);   // only the front one
+    assert(terms("4k3/8/8/8/4p3/8/8/4K3", Color::BLACK).count(PASSED_PAWN, 4) == 1);
+}
+
+void test_pieces() {
+    assert(terms("4k3/8/8/8/8/8/8/2B1KB2").total(BISHOP_PAIR) == 1);
+    assert(terms("4k3/8/8/8/8/8/8/2B1K3").total(BISHOP_PAIR) == 0);
+
+    assert(terms("4k3/8/8/8/8/8/8/R3K3").total(ROOK_OPEN_FILE) == 1);
+    assert(terms("4k3/p7/8/8/8/8/8/R3K3").total(ROOK_HALF_OPEN_FILE) == 1);
+    const Counter closed = terms("4k3/p7/8/8/8/8/P7/R3K3");
+    assert(closed.total(ROOK_OPEN_FILE) == 0 && closed.total(ROOK_HALF_OPEN_FILE) == 0);
+
+    // Squares held by own pieces or guarded by enemy pawns do not count
+    assert(terms("4k3/8/8/8/3N4/8/8/4K3").count(KNIGHT_MOBILITY, 8) == 1);
+    assert(terms("4k3/8/8/8/3N4/8/2P5/4K3").count(KNIGHT_MOBILITY, 7) == 1);    // c2 is taken
+    assert(terms("4k3/5p2/8/8/3N4/8/2P5/4K3").count(KNIGHT_MOBILITY, 6) == 1);  // and e6 guarded
+    assert(terms("4k3/8/8/8/8/8/1P1P4/2B1K3").count(BISHOP_MOBILITY, 0) == 1);
+    assert(terms("4k3/8/8/8/3Q4/8/8/4K3").count(QUEEN_MOBILITY, 27) == 1);
+}
+
+void test_king_attack() {
+    // One piece near the king is no attack, two are
+    assert(terms("6k1/8/8/8/8/8/5R2/4K3").total(KING_ATTACK) == 0);
+    assert(terms("6k1/8/8/8/8/8/5R1R/4K3").total(KING_ATTACK) == 1);
+    // The most crowded attack stays inside the table (checked in add)
+    assert(terms("7k/5pp1/4Q3/3QQQ2/2QQQ3/8/8/K4R2").total(KING_ATTACK) == 1);
+}
+
+void test_everything_is_counted_once() {
+    const Counter start = terms("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
+    assert(start.squares == 16 && start.total(MATERIAL) == 16);
+    assert(start.count(MATERIAL, (int)PieceType::PAWN) == 8 && start.count(MATERIAL, (int)PieceType::KING) == 1);
+}
+
+}  // namespace
+
+int main() {
+    test_pawns();
+    test_pieces();
+    test_king_attack();
+    test_everything_is_counted_once();
+    std::cout << "Evaluation term tests passed" << std::endl;
+    return 0;
+}

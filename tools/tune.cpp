@@ -1,11 +1,12 @@
 // Finds evaluation weights from the engine's own games.
 //
 //     chess-tune play POSITIONS [games=20000] [depth=7] [threads=4] [seed=1]
-//     chess-tune fit POSITIONS [passes=300]
+//     chess-tune fit POSITIONS [passes=400] [pull=30]
 //
 // "play" adds quiet positions from fast games to a file, each with the engine's score and
 // the result of its game. "fit" adjusts the weights until the evaluation predicts those
-// as well as it can, and prints the tables to paste into src/internal/EvalWeights.hpp and
+// as well as it can (a stronger pull keeps them closer to the old ones, which avoids
+// learning noise), and prints the tables to paste into src/internal/EvalWeights.hpp and
 // include/chess/PieceSquareTables.hpp. A better prediction does not have to mean better
 // play, so check the result with chess-match.
 #include <algorithm>
@@ -156,6 +157,16 @@ public:
         return square_offset + (int)type * 64 + (color == Color::WHITE ? (int)sq : (int)sq ^ 56);
     }
 
+    /// Learn the left and right half of the endgame piece-square tables together. Only in
+    /// the middlegame are they different, because of where the kings castle.
+    void mirror_endgame(std::vector<std::array<double, 2>>& gradient) const {
+        for (int i = square_offset; i < (int)gradient.size(); i += 8)
+            for (int file = 0; file < 4; ++file) {
+                double &left = gradient[i + file][1], &right = gradient[i + 7 - file][1];
+                left = right = (left + right) / 2;
+            }
+    }
+
 private:
     int square_offset = 0;
 
@@ -293,7 +304,7 @@ void print(const Weights& weights) {
     }
 }
 
-void fit(const std::string& path, const int passes) {
+void fit(const std::string& path, const int passes, const double pull) {
     Weights weights;
     const Weights start = weights;
     const Data data = load(path, weights);
@@ -312,10 +323,11 @@ void fit(const std::string& path, const int passes) {
     for (int pass = 1; pass <= passes; ++pass) {
         std::vector<std::array<double, 2>> gradient(weights.values.size());
         const double seen = error(data, 0, split, weights, &gradient);
+        weights.mirror_endgame(gradient);
         for (size_t i = 0; i < gradient.size(); ++i) {
             for (int k : {0, 1}) {
-                // A weak pull to the old value decides where there is little or no data
-                const double g = gradient[i][k] + 1e-8 * (weights.values[i][k] - start.values[i][k]);
+                // The pull to the old value decides where there is little or no data
+                const double g = gradient[i][k] + pull * (weights.values[i][k] - start.values[i][k]);
                 mean[i][k] = 0.9 * mean[i][k] + 0.1 * g;
                 square[i][k] = 0.999 * square[i][k] + 0.001 * g * g;
                 const double m = mean[i][k] / (1 - std::pow(0.9, pass)), s = square[i][k] / (1 - std::pow(0.999, pass));
@@ -351,10 +363,10 @@ int main(const int argc, char** argv) try {
              (unsigned)number(argc, argv, 6, 1));
     } else if (mode == "fit") {
         internal::init_attacks();
-        fit(argv[2], number(argc, argv, 3, 300));
+        fit(argv[2], number(argc, argv, 3, 400), number(argc, argv, 4, 30) * 1e-8);
     } else {
         std::cerr << "Usage: chess-tune play POSITIONS [games=20000] [depth=7] [threads=4] [seed=1]\n"
-                     "       chess-tune fit POSITIONS [passes=300]\n";
+                     "       chess-tune fit POSITIONS [passes=400] [pull=30]\n";
         return 2;
     }
     return 0;

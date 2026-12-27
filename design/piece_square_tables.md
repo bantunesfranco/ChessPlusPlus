@@ -4,6 +4,10 @@
 
 Piece-square tables (PSTs) assign bonuses or penalties to pieces based on their position on the board. This allows the engine to prefer certain square placements (e.g., centralizing knights, keeping kings safe during middlegame, activating them in endgame).
 
+> The numbers in this document are the original, hand-made ones, kept to explain the idea.
+> The engine now uses tables tuned from its own games with `chess-tune`; see
+> `include/chess/PieceSquareTables.hpp` and `src/internal/EvalWeights.hpp`.
+
 ---
 
 ## Basic Concept
