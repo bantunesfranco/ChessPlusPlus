@@ -34,6 +34,16 @@ Scores are in centipawns from the perspective of the side to move. Headers in
 
 ## Playing against it
 
-`chess-uci` speaks UCI, so any chess GUI can run it: build with `forge build -p release`
-and add `build/release/bin/chess-uci` as an engine. Match results between versions are in
+```sh
+forge build -p release                       # the engine
+forge -m gui/project.toml run -p release     # the board
+```
+
+The board plays human against engine, engine against engine or two humans, and shows what
+the engines think. It has its own manifest, so building the library does not fetch its
+dependencies (Dear ImGui, GLFW and stb). GLFW needs CMake and the X11 development
+packages. Programs in `engines/` can be chosen as opponents: copy `chess-uci` there under
+another name to keep a version to compare with.
+
+`chess-uci` speaks UCI, so any other chess GUI can run it too. Match results between versions are in
 [design/match_results.md](design/match_results.md), with instructions for running more.

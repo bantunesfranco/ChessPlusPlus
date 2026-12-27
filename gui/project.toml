@@ -1,0 +1,70 @@
+# The graphical board. It has its own manifest so that building the library needs none
+# of these dependencies:
+#
+#     forge -m gui/project.toml run -p release
+[workspace]
+name               = "chess-gui"
+version            = "1.0.0"
+cxx                = "23"
+warnings           = "all"
+warnings_as_errors = true
+
+[profile.debug]
+opt        = "none"
+debug_info = true
+
+[profile.release]
+opt        = "max"
+debug_info = false
+asserts    = false
+
+[dependency.chess-engine]
+path           = ".."
+kind           = "sources"
+files          = ["src/Board.cpp", "src/Eval.cpp", "src/Move.cpp", "src/Search.cpp", "src/Uci.cpp", "src/types.cpp",
+                  "src/internal/Bitboard.cpp", "src/internal/Fen.cpp", "src/internal/Position.cpp"]
+include.public = ["include"]
+include        = ["src"]
+
+[dependency.stb]
+git            = "https://github.com/nothings/stb"
+rev            = "master"   # has no releases; project.lock pins the commit
+kind           = "header-only"
+include.public = ["."]
+
+[dependency.glfw]
+git           = "https://github.com/glfw/glfw"
+rev           = "3.4"
+kind          = "cmake"
+options       = { GLFW_BUILD_EXAMPLES = false, GLFW_BUILD_TESTS = false, GLFW_BUILD_DOCS = false,
+                  GLFW_INSTALL = false, BUILD_SHARED_LIBS = false }
+options.linux = { GLFW_BUILD_X11 = true, GLFW_BUILD_WAYLAND = false }
+expose        = { target = "glfw" }
+
+[dependency.imgui]
+git            = "https://github.com/ocornut/imgui"
+rev            = "v1.93.1"
+kind           = "sources"
+files          = ["imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp",
+                  "misc/cpp/imgui_stdlib.cpp",
+                  "backends/imgui_impl_glfw.cpp", "backends/imgui_impl_opengl3.cpp"]
+include.public = [".", "backends"]
+deps.public    = ["glfw"]
+system.public  = ["opengl"]
+
+# Everything except the window, so that it can be tested without one. POSIX only.
+[lib.gui-core]
+sources        = ["src/core/*.cpp"]
+include.public = ["src/core"]
+deps.public    = ["chess-engine"]
+
+[bin.chess-gui]
+sources = ["src/*.cpp"]
+deps    = ["gui-core", "glfw", "imgui", "stb"]
+
+# Tests check with assert(), so they undo the release profile's NDEBUG.
+[test.unit]
+programs       = ["tests/*.cpp"]
+deps           = ["gui-core"]
+timeout        = "60s"
+flags.gcc_like = ["-UNDEBUG"]

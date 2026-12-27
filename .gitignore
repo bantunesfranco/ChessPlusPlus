@@ -1,6 +1,9 @@
 ### Forge
 build/
 
+### Saved engine versions to play against
+/engines/
+
 ### C++ template
 # Prerequisites
 *.d
