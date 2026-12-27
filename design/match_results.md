@@ -37,6 +37,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v8 | Evaluation weights tuned on 12,000 of v7's own games | v7 | 1000 | 570 | 193 | 237 | 66.6% | +120 (+100 to +141) |
 | v9 | Spends its clock where it matters (games with a clock only) | v8 | 600 | 260 | 196 | 144 | 59.7% | +68 (+45 to +91) |
 | v10 | Weights tuned again, on 12,000 of v8's games | v9 | 1000 | 447 | 247 | 306 | 57.0% | +49 (+31 to +68) |
+| v11 | Remembers between moves which quiet moves worked | v10 | 1000 | 389 | 279 | 332 | 52.8% | +20 (+2 to +38) |
 
 ## Single features
 
@@ -110,3 +111,26 @@ the usual share of the clock. No game was lost on time.
 |---|---|---|---|---|---|---|---|
 | 2 s + 20 ms per move | v8 | 600 | 260 | 196 | 144 | 59.7% | +68 (+45 to +91) |
 | 6 s + 60 ms per move | v8 | 200 | 80 | 65 | 55 | 56.2% | +44 (+4 to +84) |
+
+## Search refinements that were tried for v11
+
+First attempts, each against the row above it (the first against v10):
+
+| Change | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|
+| Reduce when no move is known to try first | 1000 | 374 | 264 | 362 | 50.6% | +4 (-14 to +23) | no |
+| Prune more when the position is getting worse | 1000 | 338 | 250 | 412 | 46.3% | -26 (-45 to -7) | no |
+| Continuation history, cleared before every move | 1000 | 344 | 245 | 411 | 46.7% | -23 (-42 to -5) | no |
+| Singular extensions | 1000 | 348 | 277 | 375 | 48.6% | -9 (-28 to +9) | no |
+
+Corrected versions, each against v10:
+
+| Change | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|
+| History survives between moves at half strength | 1000 | 389 | 279 | 332 | 52.8% | +20 (+2 to +38) | yes, v11 |
+| Milder pruning by whether the position improves | 1000 | 374 | 270 | 356 | 50.9% | +6 (-12 to +25) | no |
+| Continuation history that survives between moves | 1000 | 389 | 250 | 361 | 51.4% | +10 (-9 to +28) | no |
+| Singular extensions and reducing without a move | 1000 | 385 | 261 | 354 | 51.5% | +11 (-8 to +29) | no |
+| All of them together, against v11 | 2000 | 714 | 533 | 753 | 49.0% | -7 (-20 to +6) | no |
+
+They may be worth another try at longer times per move, where searches are deeper.

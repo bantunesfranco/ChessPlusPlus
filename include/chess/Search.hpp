@@ -81,6 +81,8 @@ public:
     /// Resize the transposition table, which also clears it
     /// @throws std::invalid_argument if mb is not positive
     void set_tt_size(int mb);
+
+    /// Forget what earlier searches found and learned, as for a new game
     void clear_cache();
 
     /// Search with iterative deepening

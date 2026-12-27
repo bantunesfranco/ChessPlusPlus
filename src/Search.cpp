@@ -106,6 +106,13 @@ public:
         for (const Move m : tried) add(color, m, -bonus);
     }
 
+    /// Older experience counts less
+    void age() {
+        for (auto& color : history)
+            for (auto& from : color)
+                for (int& score : from) score /= 2;
+    }
+
     [[nodiscard]] int get_score(const Color color, const Move m) const {
         return history[(int)color][(int)m.from()][(int)m.to()];
     }
@@ -223,6 +230,9 @@ public:
     /// exact score of every legal move; otherwise only the best move's is exact.
     SearchResult search(const Board& board, const SearchLimits& limits, bool score_all_moves,
                         std::vector<RootMove>& root_moves);
+
+    /// Forget what earlier searches learned about moves
+    void forget() { history = {}; }
 
     /// Put moves in the order in which they are searched
     void order_moves(MoveList& moves, const Position& pos, Move ttmove, int ply) const;
@@ -642,7 +652,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
     const auto& game = internal::BoardAccess::impl(board);
     const Position& root = game.position;
     ttable.new_search();
-    history = {};
+    history.age();
     killers = {};
     path.clear();
     for (const auto& entry : game.history) path.push_back(entry.before.zobrist_hash);
@@ -751,6 +761,7 @@ void Engine::set_tt_size(const int mb) {
 
 void Engine::clear_cache() {
     impl->ttable.clear();
+    impl->forget();
 }
 
 SearchResult Engine::find_best_move(const Board& board, const SearchLimits& limits) {
