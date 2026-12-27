@@ -150,6 +150,10 @@ public:
         add("ROOK_MOBILITY", internal::ROOK_MOBILITY);
         add("QUEEN_MOBILITY", internal::QUEEN_MOBILITY);
         add("KING_ATTACK", internal::KING_ATTACK);
+        add("SAFE_CHECK", internal::SAFE_CHECK);
+        add("WEAK_KING_SQUARES", internal::WEAK_KING_SQUARES);
+        add("KING_SHELTER", internal::KING_SHELTER);
+        add("PAWN_STORM", internal::PAWN_STORM);
 
         square_offset = (int)values.size();
         const PieceSquareTables pst;

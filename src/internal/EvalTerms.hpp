@@ -41,9 +41,14 @@ namespace chess::internal {
     /// What the pieces of one side attack
     struct AttackMap {
         Bitboard pawns = 0;
-        Bitboard minors = 0;
+        Bitboard knights = 0;
+        Bitboard bishops = 0;
         Bitboard rooks = 0;
-        Bitboard all = 0;
+        Bitboard queens = 0;
+        Bitboard all = 0;  // and the king
+
+        [[nodiscard]] Bitboard minors() const { return knights | bishops; }
+        [[nodiscard]] Bitboard without_king() const { return pawns | minors() | rooks | queens; }
     };
 
     /// Everything about one side that does not depend on what the enemy pieces attack
@@ -107,13 +112,13 @@ namespace chess::internal {
             }
         });
         each(PieceType::KNIGHT, [&](const int sq) {
-            map.minors |= KNIGHT_ATTACKS[sq];
+            map.knights |= KNIGHT_ATTACKS[sq];
             add_attacks(KNIGHT_ATTACKS[sq], KNIGHT_MOBILITY, KNIGHT_ATTACK);
             add_outpost(sq, 0);
         });
         each(PieceType::BISHOP, [&](const int sq) {
             const Bitboard attacks = bishop_attacks((Square)sq, pos.occupancy_all);
-            map.minors |= attacks;
+            map.bishops |= attacks;
             add_attacks(attacks, BISHOP_MOBILITY, BISHOP_ATTACK);
             add_outpost(sq, 1);
         });
@@ -124,9 +129,23 @@ namespace chess::internal {
             if (!(our_pawns & file_of(sq))) visitor.add(their_pawns & file_of(sq) ? ROOK_HALF_OPEN_FILE : ROOK_OPEN_FILE);
         });
         each(PieceType::QUEEN, [&](const int sq) {
-            add_attacks(queen_attacks((Square)sq, pos.occupancy_all), QUEEN_MOBILITY, QUEEN_ATTACK);
+            const Bitboard attacks = queen_attacks((Square)sq, pos.occupancy_all);
+            map.queens |= attacks;
+            add_attacks(attacks, QUEEN_MOBILITY, QUEEN_ATTACK);
         });
-        each(PieceType::KING, [&](const int sq) { map.all |= KING_ATTACKS[sq]; });
+        each(PieceType::KING, [&](const int sq) {
+            map.all |= KING_ATTACKS[sq];
+            const Bitboard ahead = ranks_ahead(sq, us);
+            // Ranks from the king to the nearest of some pawns in front of it, or 0
+            const auto distance = [&](const Bitboard pawns) {
+                if (!pawns) return 0;
+                return std::abs(((us == Color::WHITE ? lsb(pawns) : msb(pawns)) >> 3) - (sq >> 3));
+            };
+            for (int file = std::max((sq & 7) - 1, 0); file <= std::min((sq & 7) + 1, 7); ++file) {
+                visitor.add(KING_SHELTER, distance(our_pawns & ahead & file_of(file)));
+                visitor.add(PAWN_STORM, distance(their_pawns & ahead & file_of(file)));
+            }
+        });
 
         if (popcount(pieces[(int)PieceType::BISHOP]) >= 2) visitor.add(BISHOP_PAIR);
 
@@ -141,7 +160,7 @@ namespace chess::internal {
         const auto& targets = pos.pieces[(int)opposite(us)];
         for (int type = (int)PieceType::KNIGHT; type <= (int)PieceType::QUEEN; ++type) {
             for (Bitboard bb = targets[type] & ours.pawns; bb; bb &= bb - 1) visitor.add(THREAT_BY_PAWN, type);
-            for (Bitboard bb = targets[type] & ours.minors; bb; bb &= bb - 1) visitor.add(THREAT_BY_MINOR, type);
+            for (Bitboard bb = targets[type] & ours.minors(); bb; bb &= bb - 1) visitor.add(THREAT_BY_MINOR, type);
             for (Bitboard bb = targets[type] & ours.rooks; bb; bb &= bb - 1) visitor.add(THREAT_BY_ROOK, type);
         }
         const Bitboard hanging = ours.all & ~theirs.all & pos.occupancy[(int)opposite(us)] &
@@ -149,6 +168,25 @@ namespace chess::internal {
         const Bitboard pawns = targets[(int)PieceType::PAWN];
         for (Bitboard bb = hanging & ~pawns; bb; bb &= bb - 1) visitor.add(HANGING, 0);
         for (Bitboard bb = hanging & pawns; bb; bb &= bb - 1) visitor.add(HANGING, 1);
+    }
+
+    /// Dangers to the enemy king that depend on what both sides attack
+    template <typename Visitor>
+    void visit_king_dangers(const Position& pos, const Color us, const AttackMap& ours, const AttackMap& theirs,
+                            Visitor& visitor) {
+        const int king = lsb(pos.pieces[(int)opposite(us)][(int)PieceType::KING]);
+        visitor.add(WEAK_KING_SQUARES, popcount(KING_ATTACKS[king] & ours.all & ~theirs.without_king()));
+
+        const Bitboard safe = ~(pos.occupancy[(int)us] | theirs.all);
+        const Bitboard diagonal = bishop_attacks((Square)king, pos.occupancy_all) & safe;
+        const Bitboard straight = rook_attacks((Square)king, pos.occupancy_all) & safe;
+        const auto add_checks = [&](const PieceType type, Bitboard squares) {
+            for (; squares; squares &= squares - 1) visitor.add(SAFE_CHECK, (int)type);
+        };
+        add_checks(PieceType::KNIGHT, KNIGHT_ATTACKS[king] & safe & ours.knights);
+        add_checks(PieceType::BISHOP, diagonal & ours.bishops);
+        add_checks(PieceType::ROOK, straight & ours.rooks);
+        add_checks(PieceType::QUEEN, (diagonal | straight) & ours.queens);
     }
 
     /// Go through everything that counts. The visitors, one for each side, get
@@ -161,6 +199,8 @@ namespace chess::internal {
         const AttackMap by_black = visit_pieces(pos, Color::BLACK, black);
         visit_threats(pos, Color::WHITE, by_white, by_black, white);
         visit_threats(pos, Color::BLACK, by_black, by_white, black);
+        visit_king_dangers(pos, Color::WHITE, by_white, by_black, white);
+        visit_king_dangers(pos, Color::BLACK, by_black, by_white, black);
     }
 
 }  // namespace chess::internal

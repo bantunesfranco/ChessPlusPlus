@@ -133,6 +133,37 @@ void test_king_attack() {
     assert(terms("7k/5pp1/4Q3/3QQQ2/2QQQ3/8/8/K4R2").total(KING_ATTACK) == 1);
 }
 
+void test_king_shelter() {
+    // The nearest own and enemy pawn in front of the king, on its file and the ones beside it
+    assert(terms("4k3/8/8/8/8/8/5PPP/6K1").count(KING_SHELTER, 1) == 3);
+    const Counter gap = terms("4k3/8/8/8/6P1/8/5P2/6K1");
+    assert(gap.count(KING_SHELTER, 1) == 1 && gap.count(KING_SHELTER, 3) == 1 && gap.count(KING_SHELTER, 0) == 1);
+    assert(terms("4k3/8/8/8/8/8/PP6/K7").total(KING_SHELTER) == 2);  // only two files at the edge
+    assert(terms("4k3/8/8/8/8/6K1/5PPP/8").count(KING_SHELTER, 0) == 3);  // pawns behind it are no help
+
+    const Counter storm = terms("4k3/8/8/8/7p/8/5PPP/6K1");
+    assert(storm.count(PAWN_STORM, 3) == 1 && storm.count(PAWN_STORM, 0) == 2);
+    assert(terms("6k1/5ppp/8/7P/8/8/8/4K3", Color::BLACK).count(PAWN_STORM, 3) == 1);
+    assert(terms("6k1/5ppp/8/7P/8/8/8/4K3", Color::BLACK).count(KING_SHELTER, 1) == 3);
+}
+
+void test_safe_checks() {
+    const int knight = (int)PieceType::KNIGHT, rook = (int)PieceType::ROOK, queen = (int)PieceType::QUEEN;
+    assert(terms("6k1/8/8/8/8/8/8/R3K3").count(SAFE_CHECK, rook) == 1);   // a8
+    assert(terms("6k1/8/8/8/8/8/8/R3K2b").count(SAFE_CHECK, rook) == 0);  // which the bishop guards
+    assert(terms("6k1/8/8/3N4/8/8/8/4K3").count(SAFE_CHECK, knight) == 2);  // e7 and f6
+    assert(terms("6k1/8/3B4/8/8/8/8/4K3").total(SAFE_CHECK) == 0);        // a dark bishop never reaches g8
+    assert(terms("6k1/8/8/8/8/3B4/8/4K3").count(SAFE_CHECK, (int)PieceType::BISHOP) == 1);  // c4; the king takes on h7
+    assert(terms("4k3/8/8/8/8/8/8/4K3").total(SAFE_CHECK) == 0);
+    assert(terms("k7/8/8/8/8/8/7Q/4K3").count(SAFE_CHECK, queen) > 3);
+}
+
+void test_weak_king_squares() {
+    assert(terms("6k1/8/8/8/8/8/5R2/4K3").count(WEAK_KING_SQUARES, 2) == 1);     // f7 and f8
+    assert(terms("6k1/8/6n1/8/8/8/5R2/4K3").count(WEAK_KING_SQUARES, 1) == 1);   // the knight holds f8
+    assert(terms("6k1/8/8/8/8/8/8/4K3").count(WEAK_KING_SQUARES, 0) == 1);
+}
+
 void test_everything_is_counted_once() {
     const Counter start = terms("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
     assert(start.squares == 16 && start.total(MATERIAL) == 16);
@@ -149,6 +180,9 @@ int main() {
     test_passed_pawn_details();
     test_threats();
     test_king_attack();
+    test_king_shelter();
+    test_safe_checks();
+    test_weak_king_squares();
     test_everything_is_counted_once();
     std::cout << "Evaluation term tests passed" << std::endl;
     return 0;

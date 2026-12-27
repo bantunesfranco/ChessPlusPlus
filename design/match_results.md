@@ -39,6 +39,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v10 | Weights tuned again, on 12,000 of v8's games | v9 | 1000 | 447 | 247 | 306 | 57.0% | +49 (+31 to +68) |
 | v11 | Remembers between moves which quiet moves worked | v10 | 1000 | 389 | 279 | 332 | 52.8% | +20 (+2 to +38) |
 | v12 | New evaluation terms: connected pawns, outposts, kings near passed pawns, threats | v11 | 1000 | 433 | 249 | 318 | 55.8% | +40 (+21 to +59) |
+| v13 | King safety: safe checks, weak squares, pawn shelter and storm; weights fitted to v12's games | v12 | 1000 | 434 | 252 | 314 | 56.0% | +42 (+23 to +61) |
 
 ## Single features
 
@@ -147,8 +148,23 @@ existed: 425 wins, 244 draws, 331 losses, +33 Elo (+14 to +52).
 Solved of 24 at 10 seconds per position and 64 MB hash, several positions at a time. A
 difference of one or two can be luck.
 
-| Version | v1 | v6 | v8 | v11 | v12 |
-|---|---|---|---|---|---|
-| Solved | 14 | 16 | 18 | 19 | 19 |
+| Version | v1 | v6 | v8 | v11 | v12 | v13 |
+|---|---|---|---|---|---|---|
+| Solved | 14 | 16 | 18 | 19 | 19 | 19 |
 
-v11 misses 2, 3, 9, 17 and 23; v12 misses 3, 7, 9, 17 and 23.
+v11 misses 2, 3, 9, 17 and 23; v12 and v13 miss 3, 7, 9, 17 and 23. Counting the share of the
+time for which the right move was the first choice, v11 reaches 74% and v13 78%.
+
+## King safety (v13)
+
+968,077 positions from 12,000 games of v12. To see what the new terms themselves add, all
+weights were also fitted to the same positions without them.
+
+| Weights | Error on unseen positions | Against | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|---|---|
+| v12 | 0.03113 | | | | | | | | |
+| Fresh data only | 0.03043 | v12 | 1000 | 406 | 231 | 363 | 52.1% | +15 (-4 to +34) | no |
+| With king safety | 0.03012 | v12 | 1000 | 434 | 252 | 314 | 56.0% | +42 (+23 to +61) | yes, v13 |
+
+Here the pawn shelter, removed in v5, comes back: with values from the tuner instead of a
+guess, and together with the other king terms.
