@@ -36,6 +36,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v7 | Magic bitboards, pruning, exchange evaluation, better history (parts below) | v6 | 600 | 439 | 95 | 66 | 81.1% | +253 (+224 to +285) |
 | v8 | Evaluation weights tuned on 12,000 of v7's own games | v7 | 1000 | 570 | 193 | 237 | 66.6% | +120 (+100 to +141) |
 | v9 | Spends its clock where it matters (games with a clock only) | v8 | 600 | 260 | 196 | 144 | 59.7% | +68 (+45 to +91) |
+| v10 | Weights tuned again, on 12,000 of v8's games | v9 | 1000 | 447 | 247 | 306 | 57.0% | +49 (+31 to +68) |
 
 ## Single features
 
@@ -94,6 +95,11 @@ depth 7. Error is on positions that were kept out of the fit; the hand-made weig
 
 The first set liked a king on a1 in endgames, a fluke of a few games. Mirroring removes
 that at no cost.
+
+**Second round (v10):** 952,662 positions from 12,000 games of v8. The error on unseen
+positions went from 0.03122 to 0.03075. Positions after 20 plies without a capture or pawn
+move are now left out: they were only 12% of the total, but drawn games with aimless
+shuffling had made a king on g7 look terrible and queens weak in endgames.
 
 ## Time management
 

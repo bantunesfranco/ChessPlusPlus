@@ -44,6 +44,10 @@ constexpr int MAX_GAME_PLIES = 300;
 constexpr Score DECIDED_SCORE = 1500;  // a game with four such scores in a row is over
 constexpr Score MAX_RECORDED_SCORE = 1000;
 
+// Once this many plies pass without a capture or pawn move, the players are usually just
+// shuffling. Learning from that would count the same position dozens of times.
+constexpr int MAX_QUIET_PLIES = 20;
+
 struct Recorded {
     std::string fen;
     Score white_score;
@@ -72,7 +76,8 @@ double play_game(Engine& engine, std::mt19937& random, const int depth, std::vec
 
         // The evaluation has to judge positions where nothing is about to be taken
         const Move move = *found.best_move;
-        if (!board.is_in_check() && !move.is_capture() && !move.is_promotion() && std::abs(white_score) < MAX_RECORDED_SCORE)
+        if (board.halfmove_clock() < MAX_QUIET_PLIES && !board.is_in_check() && !move.is_capture() && !move.is_promotion() &&
+            std::abs(white_score) < MAX_RECORDED_SCORE)
             positions.push_back({board.to_fen(), white_score});
         board.make_move(move);
     }
@@ -223,6 +228,7 @@ Data load(const std::string& path, const Weights& weights) {
             throw std::runtime_error("Bad line: " + line);
 
         const internal::Position pos = internal::parse_fen(fen);
+        if (pos.halfmove_clock >= MAX_QUIET_PLIES) continue;  // from an older file
         std::ranges::fill(counts, 0);
         Recorder white{weights, counts, 1}, black{weights, counts, -1};
         internal::visit_terms(pos, Color::WHITE, white);
