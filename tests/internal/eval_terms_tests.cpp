@@ -40,9 +40,9 @@ struct Counter {
 };
 
 Counter terms(const std::string& placement, const Color color = Color::WHITE) {
-    Counter counter;
-    visit_terms(parse_fen(placement + " w - - 0 1"), color, counter);
-    return counter;
+    Counter white, black;
+    visit_terms(parse_fen(placement + " w - - 0 1"), white, black);
+    return color == Color::WHITE ? white : black;
 }
 
 void test_pawns() {
@@ -80,6 +80,51 @@ void test_pieces() {
     assert(terms("4k3/8/8/8/3Q4/8/8/4K3").count(QUEEN_MOBILITY, 27) == 1);
 }
 
+void test_connected_pawns() {
+    // Side by side or protecting each other, by rank
+    assert(terms("4k3/8/8/8/8/8/3PP3/4K3").count(CONNECTED_PAWN, 1) == 2);
+    const Counter chain = terms("4k3/8/8/8/4P3/3P4/8/4K3");
+    assert(chain.count(CONNECTED_PAWN, 3) == 1 && chain.total(CONNECTED_PAWN) == 1);  // only the protected one
+    assert(terms("4k3/8/8/8/8/8/P2P3P/4K3").total(CONNECTED_PAWN) == 0);
+    assert(terms("4k3/8/3pp3/8/8/8/8/4K3", Color::BLACK).count(CONNECTED_PAWN, 2) == 2);
+}
+
+void test_outposts() {
+    const int knight = 0, bishop = 1;
+    assert(terms("4k3/8/8/4N3/3P4/8/8/4K3").count(OUTPOST, knight) == 1);
+    assert(terms("4k3/8/8/4B3/3P4/8/8/4K3").count(OUTPOST, bishop) == 1);
+    assert(terms("4k3/8/8/4N3/8/8/8/4K3").total(OUTPOST) == 0);          // not protected by a pawn
+    assert(terms("4k3/3p4/8/4N3/3P4/8/8/4K3").total(OUTPOST) == 0);      // a pawn can chase it away
+    assert(terms("4k3/4p3/8/4N3/3P4/8/8/4K3").total(OUTPOST) == 1);      // this one cannot
+    assert(terms("4k3/8/8/8/8/4N3/3P4/4K3").total(OUTPOST) == 0);        // too far back
+    assert(terms("4k3/8/8/3p4/4n3/8/8/4K3", Color::BLACK).count(OUTPOST, knight) == 1);
+}
+
+void test_passed_pawn_details() {
+    // Distances of the kings to the square in front of the pawn
+    const Counter pawn = terms("4k3/8/8/4P3/3K4/8/8/8");
+    assert(pawn.count(PASSED_OWN_KING, 2) == 1 && pawn.count(PASSED_ENEMY_KING, 2) == 1);
+    assert(terms("8/8/8/k7/7P/8/8/4K3").count(PASSED_ENEMY_KING, 7) == 1);
+    assert(terms("4k3/8/8/8/4P3/8/8/4K3").total(PASSED_OWN_KING) == 1);
+    assert(terms("4k3/4p3/8/8/4P3/8/8/4K3").total(PASSED_OWN_KING) == 0);  // not a passed pawn
+
+    assert(terms("4k3/8/4n3/4P3/8/8/8/4K3").count(PASSED_BLOCKED, 4) == 1);
+    assert(terms("4k3/8/8/4P3/8/8/8/4K3").total(PASSED_BLOCKED) == 0);
+}
+
+void test_threats() {
+    const auto type = [](const PieceType t) { return (int)t; };
+    assert(terms("4k3/8/8/3r4/4P3/8/8/4K3").count(THREAT_BY_PAWN, type(PieceType::ROOK)) == 1);
+    assert(terms("4k3/8/8/3p4/4P3/8/8/4K3").total(THREAT_BY_PAWN) == 0);  // pawns are left to the search
+    assert(terms("4k3/8/8/3q4/8/4N3/8/4K3").count(THREAT_BY_MINOR, type(PieceType::QUEEN)) == 1);
+    assert(terms("4k3/8/8/3q4/8/8/8/3RK3").count(THREAT_BY_ROOK, type(PieceType::QUEEN)) == 1);
+
+    // Attacked and not protected by anything
+    assert(terms("4k3/8/8/3n4/8/8/8/3RK3").count(HANGING) == 1);
+    assert(terms("4k3/8/4p3/3n4/8/8/8/3RK3").count(HANGING) == 0);
+    assert(terms("4k3/8/8/3N4/8/8/8/3rK3", Color::BLACK).count(HANGING) == 1);
+}
+
 void test_king_attack() {
     // One piece near the king is no attack, two are
     assert(terms("6k1/8/8/8/8/8/5R2/4K3").total(KING_ATTACK) == 0);
@@ -99,6 +144,10 @@ void test_everything_is_counted_once() {
 int main() {
     test_pawns();
     test_pieces();
+    test_connected_pawns();
+    test_outposts();
+    test_passed_pawn_details();
+    test_threats();
     test_king_attack();
     test_everything_is_counted_once();
     std::cout << "Evaluation term tests passed" << std::endl;

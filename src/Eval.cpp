@@ -41,10 +41,9 @@ namespace chess
         Score evaluate(const Position& pos, const PieceSquareTables& pst)
         {
             const Color us = pos.side_to_move;
-            Scorer ours{pst, {}}, theirs{pst, {}};
-            visit_terms(pos, us, ours);
-            visit_terms(pos, opposite(us), theirs);
-            const Term score = ours.total - theirs.total;
+            Scorer white{pst, {}}, black{pst, {}};
+            visit_terms(pos, white, black);
+            const Term score = us == Color::WHITE ? white.total - black.total : black.total - white.total;
             const int phase = game_phase(pos);
             // Even absurd amounts of material must not look like a forced mate
             constexpr Score LIMIT = CHECKMATE - 101;

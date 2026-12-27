@@ -133,9 +133,18 @@ public:
         add("PASSED_PAWN", internal::PASSED_PAWN);
         add("ISOLATED_PAWN", internal::ISOLATED_PAWN);
         add("DOUBLED_PAWN", internal::DOUBLED_PAWN);
+        add("CONNECTED_PAWN", internal::CONNECTED_PAWN);
+        add("PASSED_OWN_KING", internal::PASSED_OWN_KING);
+        add("PASSED_ENEMY_KING", internal::PASSED_ENEMY_KING);
+        add("PASSED_BLOCKED", internal::PASSED_BLOCKED);
         add("BISHOP_PAIR", internal::BISHOP_PAIR);
         add("ROOK_OPEN_FILE", internal::ROOK_OPEN_FILE);
         add("ROOK_HALF_OPEN_FILE", internal::ROOK_HALF_OPEN_FILE);
+        add("OUTPOST", internal::OUTPOST);
+        add("THREAT_BY_PAWN", internal::THREAT_BY_PAWN);
+        add("THREAT_BY_MINOR", internal::THREAT_BY_MINOR);
+        add("THREAT_BY_ROOK", internal::THREAT_BY_ROOK);
+        add("HANGING", internal::HANGING);
         add("KNIGHT_MOBILITY", internal::KNIGHT_MOBILITY);
         add("BISHOP_MOBILITY", internal::BISHOP_MOBILITY);
         add("ROOK_MOBILITY", internal::ROOK_MOBILITY);
@@ -231,8 +240,7 @@ Data load(const std::string& path, const Weights& weights) {
         if (pos.halfmove_clock >= MAX_QUIET_PLIES) continue;  // from an older file
         std::ranges::fill(counts, 0);
         Recorder white{weights, counts, 1}, black{weights, counts, -1};
-        internal::visit_terms(pos, Color::WHITE, white);
-        internal::visit_terms(pos, Color::BLACK, black);
+        internal::visit_terms(pos, white, black);
 
         Sample sample{data.features.size(), 0, internal::game_phase(pos) / 256.0f,
                       // Results are noisy and scores are the engine's own opinion: use both

@@ -38,6 +38,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v9 | Spends its clock where it matters (games with a clock only) | v8 | 600 | 260 | 196 | 144 | 59.7% | +68 (+45 to +91) |
 | v10 | Weights tuned again, on 12,000 of v8's games | v9 | 1000 | 447 | 247 | 306 | 57.0% | +49 (+31 to +68) |
 | v11 | Remembers between moves which quiet moves worked | v10 | 1000 | 389 | 279 | 332 | 52.8% | +20 (+2 to +38) |
+| v12 | New evaluation terms: connected pawns, outposts, kings near passed pawns, threats | v11 | 1000 | 433 | 249 | 318 | 55.8% | +40 (+21 to +59) |
 
 ## Single features
 
@@ -134,3 +135,20 @@ Corrected versions, each against v10:
 | All of them together, against v11 | 2000 | 714 | 533 | 753 | 49.0% | -7 (-20 to +6) | no |
 
 They may be worth another try at longer times per move, where searches are deeper.
+
+## New evaluation terms (v12)
+
+Fitted together with all other weights to the same 952,662 positions as v10. The error on
+unseen positions went from 0.03076 to 0.03006. Played against v10 as well, before v11
+existed: 425 wins, 244 draws, 331 losses, +33 Elo (+14 to +52).
+
+## Bratko-Kopec test
+
+Solved of 24 at 10 seconds per position and 64 MB hash, several positions at a time. A
+difference of one or two can be luck.
+
+| Version | v1 | v6 | v8 | v11 | v12 |
+|---|---|---|---|---|---|
+| Solved | 14 | 16 | 18 | 19 | 19 |
+
+v11 misses 2, 3, 9, 17 and 23; v12 misses 3, 7, 9, 17 and 23.

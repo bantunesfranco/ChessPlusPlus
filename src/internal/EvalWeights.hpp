@@ -19,48 +19,77 @@ namespace chess::internal {
 
     /// By PieceType
     inline constexpr std::array<Term, 6> MATERIAL = {{
-        {87, 84}, {376, 280}, {377, 302}, {539, 504}, {1193, 855}, {0, 0},
+        {84, 79}, {379, 281}, {382, 307}, {552, 507}, {1221, 871}, {0, 0},
     }};
 
     // Pawns
     inline constexpr std::array<Term, 8> PASSED_PAWN = {{  // by rank, seen from the pawn's side
-        {0, 0}, {-5, 22}, {0, 18}, {-15, 49}, {6, 70}, {29, 107}, {50, 106}, {0, 0},
+        {0, 0}, {1, 4}, {5, 11}, {-16, 53}, {-7, 87}, {17, 127}, {54, 121}, {0, 0},
     }};
-    inline constexpr std::array<Term, 1> ISOLATED_PAWN = {{{-18, -9}}};
-    inline constexpr std::array<Term, 1> DOUBLED_PAWN = {{{-8, -31}}};
+    inline constexpr std::array<Term, 1> ISOLATED_PAWN = {{{-13, -6}}};
+    inline constexpr std::array<Term, 1> DOUBLED_PAWN = {{{-7, -28}}};
+    inline constexpr std::array<Term, 8> CONNECTED_PAWN = {{  // by rank, protected by or next to a pawn
+        {0, 0}, {3, -1}, {11, 4}, {8, 7}, {12, 14}, {38, 24}, {26, 34}, {0, 0},
+    }};
+    inline constexpr std::array<Term, 8> PASSED_OWN_KING = {{  // by the king's distance to the square ahead
+        {-7, 7}, {-9, 30}, {-15, 6}, {-8, -9}, {-3, -20}, {11, -28}, {24, -29}, {27, -16},
+    }};
+    inline constexpr std::array<Term, 8> PASSED_ENEMY_KING = {{
+        {-24, -31}, {16, -24}, {19, -5}, {7, 12}, {0, 24}, {1, 27}, {-18, 33}, {-30, 27},
+    }};
+    inline constexpr std::array<Term, 8> PASSED_BLOCKED = {{  // by rank
+        {0, 0}, {-3, 15}, {-9, 16}, {-21, 0}, {1, -17}, {-32, -34}, {-29, -39}, {0, 0},
+    }};
 
     // Pieces
-    inline constexpr std::array<Term, 1> BISHOP_PAIR = {{{48, 59}}};
-    inline constexpr std::array<Term, 1> ROOK_OPEN_FILE = {{{51, -2}}};
-    inline constexpr std::array<Term, 1> ROOK_HALF_OPEN_FILE = {{{23, 26}}};
+    inline constexpr std::array<Term, 1> BISHOP_PAIR = {{{48, 55}}};
+    inline constexpr std::array<Term, 1> ROOK_OPEN_FILE = {{{50, -4}}};
+    inline constexpr std::array<Term, 1> ROOK_HALF_OPEN_FILE = {{{24, 23}}};
+    inline constexpr std::array<Term, 2> OUTPOST = {{  // knight, bishop
+        {16, 13}, {23, 2},
+    }};
+
+    // Attacks on enemy pieces, by the PieceType that is attacked
+    inline constexpr std::array<Term, 6> THREAT_BY_PAWN = {{
+        {0, 0}, {33, 25}, {35, 40}, {22, 12}, {15, 1}, {0, 0},
+    }};
+    inline constexpr std::array<Term, 6> THREAT_BY_MINOR = {{
+        {0, 0}, {11, 23}, {28, 21}, {34, 14}, {18, 10}, {0, 0},
+    }};
+    inline constexpr std::array<Term, 6> THREAT_BY_ROOK = {{
+        {0, 0}, {3, 26}, {9, 19}, {-1, 1}, {33, 19}, {0, 0},
+    }};
+    inline constexpr std::array<Term, 2> HANGING = {{  // attacked and unprotected: piece, pawn
+        {11, 1}, {14, 32},
+    }};
 
     // By the number of useful squares the piece can go to
     inline constexpr std::array<Term, 9> KNIGHT_MOBILITY = {{
-        {-24, -87}, {-13, -47}, {-5, -15}, {1, 11}, {8, 18}, {12, 28}, {22, 25}, {27, 17},
-        {30, 8},
+        {-23, -101}, {-13, -44}, {-4, -11}, {2, 12}, {9, 20}, {13, 29}, {22, 26}, {27, 18},
+        {28, 12},
     }};
     inline constexpr std::array<Term, 14> BISHOP_MOBILITY = {{
-        {-28, -79}, {-22, -43}, {-11, -22}, {-7, -4}, {0, 12}, {1, 16}, {3, 23}, {5, 26},
-        {13, 22}, {19, 22}, {29, 14}, {7, 17}, {49, -3}, {17, -3},
+        {-26, -81}, {-21, -41}, {-10, -22}, {-6, -4}, {0, 10}, {2, 13}, {3, 21}, {6, 26},
+        {14, 22}, {21, 23}, {32, 16}, {6, 21}, {44, 10}, {22, 4},
     }};
     inline constexpr std::array<Term, 15> ROOK_MOBILITY = {{
-        {-47, -73}, {-35, -32}, {-28, -23}, {-24, -11}, {-20, 5}, {-15, 8}, {-13, 17}, {-5, 17},
-        {-5, 25}, {10, 21}, {14, 24}, {28, 22}, {34, 11}, {26, 23}, {121, -31},
+        {-47, -79}, {-36, -33}, {-30, -25}, {-25, -12}, {-21, 4}, {-16, 7}, {-14, 15}, {-6, 15},
+        {-7, 25}, {9, 21}, {13, 26}, {26, 27}, {33, 17}, {25, 31}, {152, -33},
     }};
     inline constexpr std::array<Term, 28> QUEEN_MOBILITY = {{
-        {-5, -38}, {-12, -49}, {-18, -50}, {-11, -88}, {-11, -62}, {-12, -41}, {-8, -20}, {-5, -23},
-        {-3, -4}, {0, 17}, {2, 25}, {0, 33}, {2, 50}, {3, 52}, {-3, 59}, {2, 66},
-        {9, 65}, {25, 56}, {29, 49}, {43, 41}, {58, 32}, {55, 3}, {41, 17}, {60, -22},
-        {27, -2}, {21, -83}, {5, -5}, {-16, -152},
+        {-7, -42}, {-15, -51}, {-18, -53}, {-13, -101}, {-12, -66}, {-14, -46}, {-10, -19}, {-7, -24},
+        {-6, -1}, {-3, 20}, {-1, 28}, {-2, 33}, {0, 51}, {1, 52}, {-4, 59}, {1, 65},
+        {10, 63}, {27, 54}, {29, 48}, {47, 39}, {69, 28}, {63, 5}, {46, 18}, {74, -14},
+        {35, 6}, {32, -68}, {7, -4}, {-13, -148},
     }};
 
     /// By how strongly at least two pieces attack the squares around the enemy king
     inline constexpr std::array<Term, 40> KING_ATTACK = {{
-        {0, 0}, {0, 0}, {1, 0}, {2, 0}, {15, -24}, {29, 2}, {25, -23}, {20, 3},
-        {47, -28}, {37, 22}, {74, -36}, {65, -16}, {29, 24}, {76, -27}, {63, 0}, {79, 8},
-        {83, -27}, {95, 25}, {99, -4}, {103, 12}, {118, 8}, {114, -10}, {138, 10}, {146, 11},
-        {176, 9}, {161, -1}, {179, 8}, {195, 12}, {193, -1}, {219, -2}, {228, 0}, {242, -1},
-        {258, 2}, {274, 1}, {296, 3}, {301, -1}, {300, 0}, {299, -2}, {303, 1}, {302, 0},
+        {0, 0}, {0, 0}, {1, 0}, {2, 0}, {16, -22}, {28, 4}, {23, -17}, {20, 5},
+        {43, -24}, {38, 23}, {80, -38}, {65, -14}, {25, 29}, {79, -29}, {68, -3}, {79, 9},
+        {88, -27}, {96, 22}, {107, -9}, {103, 10}, {124, 10}, {108, -9}, {137, 7}, {148, 17},
+        {185, 6}, {164, -1}, {182, 9}, {201, 14}, {190, -2}, {218, -7}, {233, 2}, {240, -3},
+        {258, 2}, {275, 2}, {297, 2}, {303, -1}, {300, 0}, {298, -3}, {304, 1}, {303, 0},
     }};
 
 }  // namespace chess::internal
