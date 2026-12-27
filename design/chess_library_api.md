@@ -363,6 +363,10 @@ public:
     /// Is this at least the third occurrence of the current position?
     [[nodiscard]] bool is_threefold_repetition() const;
 
+    /// Is checkmate impossible for both sides, whatever they play? True for bare kings,
+    /// a single bishop or knight, and bishops that all stand on the same colour.
+    [[nodiscard]] bool is_insufficient_material() const;
+
     /// Is game over? (checkmate, stalemate, draws)
     [[nodiscard]] bool is_game_over() const;
 

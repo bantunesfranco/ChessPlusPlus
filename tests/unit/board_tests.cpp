@@ -705,6 +705,43 @@ void test_repetition() {
 }
 
 // ============================================================================
+// Test: Insufficient Material
+// ============================================================================
+
+void test_insufficient_material() {
+    std::cout << "\n=== Testing Insufficient Material ===" << std::endl;
+
+    Board board;
+    const std::pair<const char*, const char*> drawn[] = {
+        {"4k3/8/8/8/8/8/8/4K3 w - - 0 1", "Bare kings"},
+        {"4k3/8/8/8/8/8/8/2B1K3 w - - 0 1", "One bishop"},
+        {"1n2k3/8/8/8/8/8/8/4K3 w - - 0 1", "One knight"},
+        {"4kb2/8/8/8/8/8/8/2B1K3 w - - 0 1", "Bishops on the same colour"},
+    };
+    for (const auto& [fen, what] : drawn) {
+        board.load_fen(fen);
+        test_assert(board.is_insufficient_material(), std::string(what) + ": nobody can mate");
+        test_assert(board.is_game_over() && board.game_result() == 0.5, std::string(what) + ": game is drawn");
+    }
+
+    // Mate is possible in all of these, even if it often cannot be forced
+    const std::pair<const char*, const char*> playable[] = {
+        {"2b1k3/8/8/8/8/8/8/2B1K3 w - - 0 1", "Bishops on opposite colours"},
+        {"4k3/8/8/8/8/8/8/1NN1K3 w - - 0 1", "Two knights"},
+        {"1n2k3/8/8/8/8/8/8/1N2K3 w - - 0 1", "Knight each"},
+        {"1n2k3/8/8/8/8/8/8/2B1K3 w - - 0 1", "Bishop against knight"},
+        {"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "One pawn"},
+        {"4k3/8/8/8/8/8/8/R3K3 w - - 0 1", "One rook"},
+        {"4k3/8/8/8/8/8/8/3QK3 w - - 0 1", "One queen"},
+    };
+    for (const auto& [fen, what] : playable) {
+        board.load_fen(fen);
+        test_assert(!board.is_insufficient_material(), std::string(what) + ": mate is possible");
+        test_assert(!board.is_game_over(), std::string(what) + ": game goes on");
+    }
+}
+
+// ============================================================================
 // Test: FEN Errors
 // ============================================================================
 
@@ -805,6 +842,7 @@ int main() {
         test_counters();
         test_capture_generation();
         test_repetition();
+        test_insufficient_material();
         test_fen_errors();
         test_moves();
         

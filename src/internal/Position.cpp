@@ -244,6 +244,18 @@ namespace chess::internal {
         return !is_in_check(next, pos.side_to_move);
     }
 
+    bool is_insufficient_material(const Position& pos) {
+        const auto both = [&](const PieceType type) { return pos.pieces[0][(int)type] | pos.pieces[1][(int)type]; };
+        if (both(PieceType::PAWN) | both(PieceType::ROOK) | both(PieceType::QUEEN)) return false;
+
+        const Bitboard bishops = both(PieceType::BISHOP);
+        const Bitboard knights = both(PieceType::KNIGHT);
+        if (popcount(bishops | knights) <= 1) return true;
+
+        constexpr Bitboard DARK_SQUARES = 0xAA55AA55AA55AA55ULL;
+        return !knights && (!(bishops & DARK_SQUARES) || !(bishops & ~DARK_SQUARES));
+    }
+
     void generate_legal_moves(const Position& pos, MoveList& moves) {
         MoveList pseudo_legal;
         generate_pseudo_legal_moves(pos, pseudo_legal);

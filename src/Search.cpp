@@ -256,6 +256,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
     pv.clear(ply);
     if (should_abort()) return 0;
     ++nodes;
+    if (internal::is_insufficient_material(pos)) return 0;  // after a capture
     if (ply >= MAX_PLY) return internal::evaluate(pos, pst);
 
     const Color us = pos.side_to_move;
@@ -311,7 +312,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
                             const bool after_null) {
     pv.clear(ply);
     if (should_abort()) return 0;
-    if (is_repetition(pos)) return 0;
+    if (is_repetition(pos) || internal::is_insufficient_material(pos)) return 0;
 
     const Color us = pos.side_to_move;
     const bool in_check = internal::is_in_check(pos, us);

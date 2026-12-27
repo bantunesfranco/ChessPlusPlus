@@ -96,6 +96,11 @@ void test_draw_detection() {
     const SearchResult result = engine.find_best_move(board, {.depth = 5});
     assert(result.score == 0);
 
+    // Black takes the last pawn, and a lone bishop cannot win however well it stands
+    board.load_fen("8/8/8/8/8/3k4/4P3/B6K b - - 0 1");
+    const SearchResult takes = engine.find_best_move(board, {.depth = 4});
+    assert(takes.best_move->to_uci() == "d3e2" && takes.score == 0);
+
     // The next quiet move draws by the 50-move rule, however big the advantage.
     board.load_fen("7k/8/8/8/8/8/8/KQ6 w - - 99 80");
     assert(engine.find_best_move(board, {.depth = 3}).score == 0);

@@ -64,6 +64,9 @@ namespace chess::internal {
 
     [[nodiscard]] bool has_legal_move(const Position& pos);
 
+    /// See Board::is_insufficient_material
+    [[nodiscard]] bool is_insufficient_material(const Position& pos);
+
     /// Does this pseudo-legal move keep the king out of check?
     [[nodiscard]] bool keeps_king_safe(const Position& pos, Move move);
 

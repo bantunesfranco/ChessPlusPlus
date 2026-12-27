@@ -181,6 +181,10 @@ namespace chess {
         return position_repetitions() >= 2;  // two earlier occurrences and this one
     }
 
+    bool Board::is_insufficient_material() const {
+        return internal::is_insufficient_material(impl->position);
+    }
+
     bool Board::is_game_over() const {
         return game_result().has_value();
     }
@@ -191,7 +195,7 @@ namespace chess {
             // If white is to move and in checkmate, black won
             return side_to_move() == Color::WHITE ? 0.0 : 1.0;
         }
-        if (is_50_move_draw() || is_threefold_repetition()) return 0.5;
+        if (is_50_move_draw() || is_threefold_repetition() || is_insufficient_material()) return 0.5;
         return std::nullopt;
     }
 
