@@ -12,6 +12,10 @@ std::string to_san(const chess::Board& board, chess::Move move);
 /// A line of UCI moves in standard notation, up to the first one that is not legal
 std::string line_to_san(chess::Board board, const std::vector<std::string>& uci_moves);
 
+/// The legal moves a player can mean by moving a piece from one square to another: none,
+/// one, or four for a promotion. Moving the king onto its rook also means castling.
+std::vector<chess::Move> moves_between(const chess::Board& board, chess::Square from, chess::Square to);
+
 /// A game as the window shows it: all positions so far, one of which is being viewed.
 /// A ply is one move by one side; ply 0 is the position before the first move.
 class Game {

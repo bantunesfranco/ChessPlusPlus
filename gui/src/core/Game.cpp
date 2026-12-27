@@ -77,6 +77,20 @@ std::string line_to_san(Board board, const std::vector<std::string>& uci_moves) 
     return line;
 }
 
+std::vector<Move> moves_between(const Board& board, const Square from, const Square to) {
+    MoveList legal;
+    board.generate_moves(legal);
+    std::vector<Move> found;
+    for (const Move move : legal) {
+        if (move.from() != from) continue;
+        // Castling is stored as a king move to the g or c file; the rook is on the h or a file
+        const bool onto_rook = move.is_castling() && square_rank(to) == square_rank(from) &&
+                               square_file(to) == (square_file(move.to()) == 6 ? 7 : 0);
+        if (move.to() == to || onto_rook) found.push_back(move);
+    }
+    return found;
+}
+
 void Game::new_game() {
     positions.assign(1, Board());
     entries.clear();

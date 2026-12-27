@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <utility>
 
 #include "misc/cpp/imgui_stdlib.h"
 
@@ -99,19 +100,16 @@ void App::play(const Move move) {
     last_move_time = Clock::now();
 }
 
-void App::try_move(const Square from, const Square to) {
-    MoveList moves;
-    game.viewed().generate_moves(moves);
-    for (const Move move : moves) {
-        if (move.from() != from || move.to() != to) continue;
-        if (move.is_promotion()) {
-            promotion = move;
-            ask_promotion = true;
-        } else {
-            play(move);
-        }
-        return;
+bool App::try_move(const Square from, const Square to) {
+    const std::vector<Move> moves = moves_between(game.viewed(), from, to);
+    if (moves.empty()) return false;
+    if (moves.front().is_promotion()) {
+        promotion = moves.front();
+        ask_promotion = true;
+    } else {
+        play(moves.front());
     }
+    return true;
 }
 
 void App::update() {
@@ -189,13 +187,11 @@ void App::draw_board(const float size) {
         selected.reset();
         dragging = false;
     } else if (ImGui::IsItemClicked() && mouse) {
-        if (own_piece(*mouse)) {
+        // Try the move first: clicking the own rook with the king selected castles
+        const std::optional<Square> from = std::exchange(selected, std::nullopt);
+        if (!(from && try_move(*from, *mouse)) && own_piece(*mouse)) {
             selected = *mouse;
             dragging = true;
-        } else if (selected) {
-            const Square from = *selected;
-            selected.reset();
-            try_move(from, *mouse);
         }
     } else if (dragging && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         dragging = false;

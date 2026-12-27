@@ -61,7 +61,8 @@ private:
     void cancel_engines();
     void start_game(const std::string& fen);
     void undo();
-    void try_move(chess::Square from, chess::Square to);
+    /// Returns whether there was such a move
+    bool try_move(chess::Square from, chess::Square to);
     void play(chess::Move move);
 
     // Drawing

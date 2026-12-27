@@ -39,6 +39,34 @@ void test_notation() {
     assert(line_to_san(Board(), {"nonsense"}).empty());
 }
 
+void test_moves_between_squares() {
+    const auto between = [](const std::string& fen, const Square from, const Square to) {
+        Board board;
+        board.load_fen(fen);
+        std::string found;
+        for (const Move move : moves_between(board, from, to)) found += (found.empty() ? "" : " ") + move.to_uci();
+        return found;
+    };
+    const std::string castling = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1";
+    assert(between(castling, Square::E1, Square::E2) == "e1e2");
+    assert(between(castling, Square::E1, Square::E4).empty());
+    assert(between("k7/4P3/8/8/8/8/8/7K w - - 0 1", Square::E7, Square::E8) == "e7e8q e7e8r e7e8b e7e8n");
+
+    // Castling by moving the king two squares or onto the rook
+    assert(between(castling, Square::E1, Square::G1) == "e1g1");
+    assert(between(castling, Square::E1, Square::H1) == "e1g1");
+    assert(between(castling, Square::E1, Square::A1) == "e1c1");
+    const std::string black = "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1";
+    assert(between(black, Square::E8, Square::H8) == "e8g8" && between(black, Square::E8, Square::A8) == "e8c8");
+
+    // but only if castling is legal
+    assert(between("r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1", Square::E1, Square::H1).empty());
+    assert(between("4kr2/8/8/8/8/8/8/R3K2R w KQ - 0 1", Square::E1, Square::H1).empty());  // f1 is attacked
+    assert(between("4k3/8/8/8/8/8/8/RN2K2R w KQ - 0 1", Square::E1, Square::A1).empty());  // b1 is taken
+    // and moving the rook to the king is an ordinary, illegal rook move
+    assert(between(castling, Square::H1, Square::E1).empty());
+}
+
 void test_playing() {
     Game game;
     game.append(Move::from_uci("e2e4"), 25);
@@ -110,6 +138,7 @@ void test_positions_and_results() {
 
 int main() {
     test_notation();
+    test_moves_between_squares();
     test_playing();
     test_undo();
     test_positions_and_results();
