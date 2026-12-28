@@ -294,3 +294,23 @@ Against v14 at 50 ms per move, stopped once a gain of 20 Elo was out of reach:
 Not a gain in strength, but the scores are more honest: rook against bishop is now worth 0.15
 pawns instead of 2.65. `chess-tune` does not know these rules yet, so it should before the
 weights are fitted again.
+
+## Combined king danger (not kept)
+
+In middlegames with queens, v14 is more optimistic than Stockfish when either king lacks
+pawns in front of it: by 1.35 pawns without any at its own king (0.6 with all three), by 1.5
+without any at the other (0.3 with all three). So one number was tried that takes everything
+together: attackers, weak squares, safe checks, open files, defenders and whether there is a
+queen. In the 966,123 positions from v13's games it goes well with the results: the attacker
+scores 47% at 0, 64% at 10, 73% at 20 and 82% at 31.
+
+Only its own values were fitted; the error on unseen positions went from 0.03155 to 0.03147.
+At 50 ms per move, against the version with the drawn endgame rules, stopped once 20 Elo was
+out of reach:
+
+| Games | W | D | L | Score | Elo (95% range) |
+|---|---|---|---|---|---|
+| 596 | 186 | 209 | 201 | 48.7% | -9 (-31 to +14) |
+
+It may count twice what the older king terms count already. If it is tried again, it should
+replace them instead of adding to them.
