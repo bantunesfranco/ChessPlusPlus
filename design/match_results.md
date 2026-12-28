@@ -253,3 +253,29 @@ More cuts on top of v14, each only while the position is not improving, against 
 **Worth another try: losing captures.** The first version came closest to even while searching
 30% fewer positions. Ideas: the first version again at more time per move, only reducing
 without ever skipping (96%* of the positions, not played yet). Check first whether the captures it skips are ever good sacrifices.
+
+## v14 against Stockfish 17.1
+
+At 2 minutes plus 1 second per side, 64 MB hash, Stockfish limited with UCI_Elo:
+
+| Stockfish at | Games | W | D | L | Score |
+|---|---|---|---|---|---|
+| 2850 | 20 | 15 | 3 | 2 | 82.5% |
+| 3000 | 20 | 5 | 4 | 11 | 35.0% |
+| 3150 | 20 | 2 | 4 | 14 | 20.0% |
+
+Together that is about 2970 on Stockfish's scale (2890 to 3040). Other scales differ.
+
+**Where v14 loses ground.** Stockfish at full strength scored its own choice and v14's move
+for 2661 moves, those made before a game was decided. 49% were its choice, and the average
+move cost 0.10 pawns. 38 cost a pawn or more, 30 of them in the middlegame. With 20 seconds
+to think, v14 corrected 15 of the 38; the other 23 look like errors of judgement.
+
+- **Drawn endgames:** in 7 games v14 saw itself 1.7 to 4.3 pawns ahead on average over the
+  whole endgame, while Stockfish saw 0.0 to 0.3. All were drawn. Typical: it has no pawns
+  left, or the bishops are on opposite colors.
+- **Middlegames with queens:** v14 is about 1 pawn more optimistic than Stockfish, against
+  0.5 without queens. In many of the misjudged positions its own king is exposed.
+
+The two scales differ, and the move an engine picks always looks a little too good to it, so
+only the differences between kinds of positions mean much.
