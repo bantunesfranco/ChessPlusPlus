@@ -46,6 +46,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v15 | 33% faster, see performance_notes.md; recognises drawn endgames, which was not a gain by itself | v14 with drawn endgames | 193 | 76 | 76 | 41 | 59.1% | +64 (+26 to +103) |
 | v16 | Spends the clock by how hard the choice is, and more of it (games with a clock only) | v15 | 1000 | 336 | 376 | 288 | 52.4% | +17 (0 to +34) |
 | v17 | Weights tuned with Stockfish's scores as the target, instead of the engine's own | v16 | 1000 | 379 | 279 | 342 | 51.8% | +13 (-5 to +31), not proven |
+| v18 | Skips captures that lose more than two pawns | v17 | 154 | 73 | 42 | 39 | 61.0% | +78 (+32 to +127), stopped early |
 
 ## Single features
 
@@ -361,3 +362,24 @@ rules stay the same; only their weights change.
 At 50 ms per move and 32 MB hash against v16: 379 wins, 279 draws, 342 losses, +13 Elo (-5 to
 +31). Kept although it is not proven. More positions are unlikely to help, since the error on
 unseen positions is hardly larger than on those used for the fit.
+
+## Losing captures, second try (v18)
+
+Before choosing a rule, all captures that lose material were counted in searches to depth 12
+of 40 positions from games against Stockfish, where the window is closed and they do not give
+check. They take 16% of all positions. How many turned out good, by what they lose:
+
+| Loses | Good |
+|---|---|
+| up to 1 pawn | 3% |
+| 1 to 2 pawns | 1% |
+| more than 2 pawns | 0.2% |
+
+How many plies are left hardly matters. The first try let a capture lose 0.8 pawns per ply, so
+near the end of a line it skipped the few good ones, and further away it kept the hopeless
+ones. Now every capture that loses more than 2 pawns is skipped, up to 8 plies from the end,
+and the others are searched as before. That saves 15% of the positions to depth 13.
+
+Against v17 at 50 ms per move and 32 MB hash: 73 wins, 42 draws, 39 losses, stopped early once
+a gain of 20 Elo was reached. Something else was using part of the computer at the time, which
+slowed down both sides alike. The gain is likely much smaller than 78 Elo.

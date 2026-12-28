@@ -81,6 +81,11 @@ constexpr Score PRUNING_MARGIN = 80;
 // What a capture may gain in position on top of the piece it takes
 constexpr Score CAPTURE_MARGIN = 150;
 
+// Of the captures that lose more than this, only one in 500 turns out to be good, however
+// deep it is searched. Of those that lose less than a pawn, one in 30 does.
+constexpr Score HOPELESS_LOSS = 200;
+constexpr int MAX_HOPELESS_DEPTH = 8;
+
 /// After this many moves without success, the remaining quiet ones are skipped. Skipping
 /// twice as early only pays off where the position is not getting better.
 constexpr int late_move_limit(const int depth, const bool improving) {
@@ -700,6 +705,10 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         if (selective && quiet && !gives_check && move_number > 1 && !is_mate(best_score) &&
             depth <= MAX_PRUNING_DEPTH &&
             (move_number > late_move_limit(depth, improving) || static_score + PRUNING_MARGIN * (depth + 1) <= alpha))
+            continue;
+
+        if (selective && picker.losing() && !gives_check && move_number > 1 && !is_mate(best_score) &&
+            depth <= MAX_HOPELESS_DEPTH && internal::exchange_score(pos, move) < -HOPELESS_LOSS)
             continue;
 
         Score score;
