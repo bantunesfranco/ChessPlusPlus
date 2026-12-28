@@ -45,6 +45,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v14 | Singular extensions; prunes late quiet moves harder, guided by whether the position improves and by what worked as a reply (parts below) | v13 | 1000 | 398 | 319 | 283 | 55.8% | +40 (+22 to +58) |
 | v15 | 33% faster, see performance_notes.md; recognises drawn endgames, which was not a gain by itself | v14 with drawn endgames | 193 | 76 | 76 | 41 | 59.1% | +64 (+26 to +103) |
 | v16 | Spends the clock by how hard the choice is, and more of it (games with a clock only) | v15 | 1000 | 336 | 376 | 288 | 52.4% | +17 (0 to +34) |
+| v17 | Weights tuned with Stockfish's scores as the target, instead of the engine's own | v16 | 1000 | 379 | 279 | 342 | 51.8% | +13 (-5 to +31), not proven |
 
 ## Single features
 
@@ -307,8 +308,7 @@ Against v14 at 50 ms per move, stopped once a gain of 20 Elo was out of reach:
 | Few pawns as well | 1291 | 421 | 455 | 415 | 50.2% | +2 (-14 to +17) | yes |
 
 Not a gain in strength, but the scores are more honest: rook against bishop is now worth 0.15
-pawns instead of 2.65. `chess-tune` does not know these rules yet, so it should before the
-weights are fitted again.
+pawns instead of 2.65. `chess-tune` knows these rules since v17.
 
 ## Combined king danger (not kept)
 
@@ -341,3 +341,23 @@ either:
 
 The code is on the branch `tuning-scripts`, in `tuning/combo/combo.patch` with the weights in
 `w.txt`.
+
+## Learning from Stockfish (v17)
+
+All attempts to tune on v13's own scores had failed: they predicted better without playing
+better. So Stockfish 17.1 scored 370,373 positions from the same games, searching 2000
+positions for each. Its scores agree with a longer look to 98%, the engine's own to 90%. The
+rules stay the same; only their weights change.
+
+- **Mix:** 200,000 endgames, all 50,000 middlegames with queens and a king without pawns in
+  front, 80,000 other middlegames and 40,000 openings.
+- **Target:** 80% score, 20% result of the game.
+- **Fit:** the error on unseen positions went from 0.01577 to 0.01369, or 13%. Fits to the
+  engine's own scores gained 1% or less.
+- **Size:** the fit alone made everything smaller, a knight in the middlegame 295 instead of
+  408. `chess-tune` now keeps the average size of the scores, because the search has margins
+  that depend on it. Whether that matters was not tested.
+
+At 50 ms per move and 32 MB hash against v16: 379 wins, 279 draws, 342 losses, +13 Elo (-5 to
++31). Kept although it is not proven. More positions are unlikely to help, since the error on
+unseen positions is hardly larger than on those used for the fit.

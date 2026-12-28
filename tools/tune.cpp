@@ -1,7 +1,7 @@
 // Finds evaluation weights from the engine's own games.
 //
 //     chess-tune play POSITIONS [games=20000] [depth=7] [threads=4] [seed=1]
-//     chess-tune fit POSITIONS [passes=400] [pull=30]
+//     chess-tune fit POSITIONS [passes=400] [pull=30] [result=50]
 //
 // "play" adds quiet positions from fast games to a file, each with the engine's score and
 // the result of its game. "fit" adjusts the weights until the evaluation predicts those
@@ -9,6 +9,10 @@
 // learning noise), and prints the tables to paste into src/internal/EvalWeights.hpp and
 // include/chess/PieceSquareTables.hpp. A better prediction does not have to mean better
 // play, so check the result with chess-match.
+//
+// The scores may come from another engine as well. They are first put on the scale of the
+// current evaluation, because the search has margins that depend on it. "result" says how
+// much the result of the game counts next to the score, in percent.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -204,7 +208,11 @@ struct Sample {
     size_t first;   // features
     uint16_t count;
     float phase;    // 1 in the middlegame, 0 in the endgame
-    float target;   // expected result for White
+    float score;    // for White
+    float result;   // for White, from 0 to 1
+    // What an advantage counts: [stronger side][middlegame, endgame]
+    std::array<std::array<float, 2>, 2> scale;
+    float target = 0;  // expected result for White, made of the score and the result
 };
 
 struct Data {
@@ -247,8 +255,11 @@ Data load(const std::string& path, const Weights& weights) {
         internal::visit_terms(pos, white, black);
 
         Sample sample{data.features.size(), 0, internal::game_phase(pos) / 256.0f,
-                      // Results are noisy and scores are the engine's own opinion: use both
-                      (float)(0.5 * std::stod(result) + 0.5 * sigmoid(std::stod(score)))};
+                      std::stof(score), std::stof(result), {}};
+        for (const Color strong : {Color::WHITE, Color::BLACK}) {
+            const Term scale = internal::drawish_scale(pos, strong);
+            sample.scale[(int)strong] = {(float)scale.mg / internal::FULL_SCALE, (float)scale.eg / internal::FULL_SCALE};
+        }
         for (size_t i = 0; i < counts.size(); ++i)
             if (counts[i]) data.features.push_back({(int16_t)i, (int16_t)counts[i]});
         sample.count = (uint16_t)(data.features.size() - sample.first);
@@ -257,14 +268,21 @@ Data load(const std::string& path, const Weights& weights) {
     return data;
 }
 
-double predict(const Data& data, const Sample& sample, const Weights& weights) {
+struct Prediction {
+    double result;
+    double mg_slope, eg_slope;  // how much the score changes with each part of a weight
+};
+
+Prediction predict(const Data& data, const Sample& sample, const Weights& weights) {
     double mg = 0, eg = 0;
     for (size_t i = sample.first; i < sample.first + sample.count; ++i) {
         const Feature f = data.features[i];
         mg += f.count * weights.values[f.weight][0];
         eg += f.count * weights.values[f.weight][1];
     }
-    return sigmoid(mg * sample.phase + eg * (1 - sample.phase));
+    const auto& scale = sample.scale[eg > 0 ? 0 : 1];
+    const double mg_slope = scale[0] * sample.phase, eg_slope = scale[1] * (1 - sample.phase);
+    return {sigmoid(mg * mg_slope + eg * eg_slope), mg_slope, eg_slope};
 }
 
 /// Mean squared error over some of the samples and, if wanted, its gradient
@@ -281,13 +299,14 @@ double error(const Data& data, const size_t from, const size_t to, const Weights
             double sum = 0;
             for (size_t i = from + (to - from) * t / threads; i < from + (to - from) * (t + 1) / threads; ++i) {
                 const Sample& sample = data.samples[i];
-                const double p = predict(data, sample, weights), miss = p - sample.target;
+                const auto [p, mg_slope, eg_slope] = predict(data, sample, weights);
+                const double miss = p - sample.target;
                 sum += miss * miss;
                 if (!gradient) continue;
                 const double slope = miss * p * (1 - p);
                 for (size_t k = sample.first; k < sample.first + sample.count; ++k) {
-                    part[data.features[k].weight][0] += slope * data.features[k].count * sample.phase;
-                    part[data.features[k].weight][1] += slope * data.features[k].count * (1 - sample.phase);
+                    part[data.features[k].weight][0] += slope * data.features[k].count * mg_slope;
+                    part[data.features[k].weight][1] += slope * data.features[k].count * eg_slope;
                 }
             }
             sums[t] = sum;
@@ -322,11 +341,53 @@ void print(const Weights& weights) {
     }
 }
 
-void fit(const std::string& path, const int passes, const double pull) {
+/// Set what the fit aims for. The scores are multiplied by a factor that makes them agree
+/// best with the current evaluation, so that the weights keep their size.
+void set_targets(Data& data, const Weights& weights, const double result_share) {
+    const auto miss = [&](const double factor) {
+        for (Sample& sample : data.samples) sample.target = (float)sigmoid(sample.score * factor);
+        return error(data, 0, data.samples.size(), weights, nullptr);
+    };
+    double best = 1, best_miss = miss(1);
+    for (double step = 0.2; step > 0.004; step /= 2)
+        for (const double factor : {best - step, best + step})
+            if (const double m = miss(factor); m < best_miss) {
+                best = factor;
+                best_miss = m;
+            }
+    std::cerr << "scores times " << best << " match the current evaluation best" << std::endl;
+    // Results are noisy and scores are an opinion: use both
+    for (Sample& sample : data.samples)
+        sample.target = (float)(result_share * sample.result + (1 - result_share) * sigmoid(sample.score * best));
+}
+
+/// Make all weights bigger or smaller together, so that positions get scores of the same
+/// size on average as with the old ones. The search has margins that depend on it.
+void keep_size(const Data& data, const Weights& old, Weights& weights) {
+    const auto size = [&](const Weights& w) {
+        double sum = 0;
+        for (const Sample& sample : data.samples) {
+            double mg = 0, eg = 0;
+            for (size_t i = sample.first; i < sample.first + sample.count; ++i) {
+                mg += data.features[i].count * w.values[data.features[i].weight][0];
+                eg += data.features[i].count * w.values[data.features[i].weight][1];
+            }
+            sum += std::abs(mg * sample.phase + eg * (1 - sample.phase));
+        }
+        return sum;
+    };
+    const double factor = size(old) / size(weights);
+    std::cerr << "new weights times " << factor << " to keep the size of the scores" << std::endl;
+    for (auto& value : weights.values)
+        for (double& part : value) part *= factor;
+}
+
+void fit(const std::string& path, const int passes, const double pull, const double result_share) {
     Weights weights;
     const Weights start = weights;
-    const Data data = load(path, weights);
+    Data data = load(path, weights);
     if (data.samples.size() < 1000) throw std::runtime_error("Too few positions");
+    set_targets(data, weights, result_share);
 
     // The last games are kept aside: only positions the fit has never seen show whether
     // it learned something general
@@ -362,6 +423,7 @@ void fit(const std::string& path, const int passes, const double pull) {
         }
     }
     std::cerr << "best on unseen positions: " << best_error << std::endl;
+    keep_size(data, start, best);
     print(best);
 }
 
@@ -381,10 +443,10 @@ int main(const int argc, char** argv) try {
              (unsigned)number(argc, argv, 6, 1));
     } else if (mode == "fit") {
         internal::init_attacks();
-        fit(argv[2], number(argc, argv, 3, 400), number(argc, argv, 4, 30) * 1e-8);
+        fit(argv[2], number(argc, argv, 3, 400), number(argc, argv, 4, 30) * 1e-8, number(argc, argv, 5, 50) / 100.0);
     } else {
         std::cerr << "Usage: chess-tune play POSITIONS [games=20000] [depth=7] [threads=4] [seed=1]\n"
-                     "       chess-tune fit POSITIONS [passes=400] [pull=30]\n";
+                     "       chess-tune fit POSITIONS [passes=400] [pull=30] [result=50]\n";
         return 2;
     }
     return 0;
