@@ -64,10 +64,15 @@ namespace chess {
     // Move list for generator
     class MoveList {
     private:
-        std::array<Move, 256> moves;
+        // In a union, so that a new list is not filled with moves that nobody reads
+        union {
+            std::array<Move, 256> moves;
+        };
         size_t count = 0;
 
     public:
+        MoveList() {}
+
         void add(const Move m) { moves[count++] = m; }
         void clear() { count = 0; }
 

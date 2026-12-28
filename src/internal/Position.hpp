@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include "chess/Move.hpp"
@@ -17,12 +18,19 @@ namespace chess::internal {
     /// Everything about a position except how it was reached. Cheap to copy, so a
     /// move is undone by going back to a copy made before it.
     struct Position {
+        static constexpr std::array<uint8_t, 64> empty_board() {
+            std::array<uint8_t, 64> empty{};
+            empty.fill((uint8_t)Piece::NONE);
+            return empty;
+        }
+
         // 12 bitboards: 6 piece types × 2 colors
         Bitboard pieces[2][6]{};    // [color][piece_type]
 
         // Convenience bitboards
         Bitboard occupancy[2]{};    // All pieces per color
         Bitboard occupancy_all = 0; // All pieces on board
+        std::array<uint8_t, 64> board = empty_board();  // The Piece on every square
 
         // Game state
         Color side_to_move = Color::WHITE;
@@ -38,7 +46,7 @@ namespace chess::internal {
 
     [[nodiscard]] Position starting_position();
 
-    [[nodiscard]] Piece piece_at(const Position& pos, Square sq);
+    [[nodiscard]] inline Piece piece_at(const Position& pos, const Square sq) { return (Piece)pos.board[(int)sq]; }
 
     /// Add a piece to an empty square, keeping occupancy and hash up to date
     void put_piece(Position& pos, Piece piece, Square sq);
@@ -48,6 +56,9 @@ namespace chess::internal {
 
     [[nodiscard]] Bitboard attackers(const Position& pos, Square sq, Color by);
     [[nodiscard]] bool is_in_check(const Position& pos, Color color);
+
+    /// Pieces of a side that may leave their king in check by moving
+    [[nodiscard]] Bitboard pinned_pieces(const Position& pos, Color color);
 
     /// Play a move from generate_pseudo_legal_moves
     void apply_move(Position& pos, Move move);

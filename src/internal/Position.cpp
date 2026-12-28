@@ -9,11 +9,14 @@ namespace chess::internal {
 
     namespace {
 
+        /// Put a piece on an empty square or take away the one that is there
         void toggle_piece(Position& pos, const Color color, const PieceType type, const Square sq) {
+            const Piece piece = make_piece(color, type);
             toggle_bit(pos.pieces[(int)color][(int)type], sq);
             toggle_bit(pos.occupancy[(int)color], sq);
             toggle_bit(pos.occupancy_all, sq);
-            pos.zobrist_hash ^= zobrist().piece(make_piece(color, type), sq);
+            pos.board[(int)sq] = (uint8_t)(get_bit(pos.occupancy_all, sq) ? piece : Piece::NONE);
+            pos.zobrist_hash ^= zobrist().piece(piece, sq);
         }
 
         /// Castling rights that survive a move from or to a square
@@ -119,30 +122,23 @@ namespace chess::internal {
         return pos;
     }
 
-    Piece piece_at(const Position& pos, const Square sq) {
-        if (!get_bit(pos.occupancy_all, sq)) return Piece::NONE;
-        const Color color = get_bit(pos.occupancy[(int)Color::WHITE], sq) ? Color::WHITE : Color::BLACK;
-        int type = 0;
-        while (!get_bit(pos.pieces[(int)color][type], sq)) ++type;
-        return make_piece(color, (PieceType)type);
-    }
-
     void put_piece(Position& pos, const Piece piece, const Square sq) {
         toggle_piece(pos, get_piece_color(piece), get_piece_type(piece), sq);
     }
 
-    Hash state_hash(const Position& pos) {
-        Hash hash = zobrist().castling(pos.castle_rights);
-        if (pos.side_to_move == Color::BLACK) hash ^= zobrist().black_to_move();
+    /// Only counts the en passant square if a pawn stands ready to use it. Otherwise the
+    /// position is the same as one reached without a double push.
+    static Hash en_passant_hash(const Position& pos) {
+        const Square ep = pos.en_passant_square;
+        if (ep == Square::INVALID) return 0;
+        const Color us = pos.side_to_move;
+        const bool usable = PAWN_ATTACKS[(int)opposite(us)][(int)ep] & pos.pieces[(int)us][(int)PieceType::PAWN];
+        return usable ? zobrist().en_passant(ep) : 0;
+    }
 
-        // Only count the en passant square if a pawn stands ready to use it. Otherwise
-        // the position is the same as one reached without a double push.
-        if (const Square ep = pos.en_passant_square; ep != Square::INVALID) {
-            const Color us = pos.side_to_move;
-            if (PAWN_ATTACKS[(int)opposite(us)][(int)ep] & pos.pieces[(int)us][(int)PieceType::PAWN])
-                hash ^= zobrist().en_passant(ep);
-        }
-        return hash;
+    Hash state_hash(const Position& pos) {
+        const Hash side = pos.side_to_move == Color::BLACK ? zobrist().black_to_move() : 0;
+        return side ^ zobrist().castling(pos.castle_rights) ^ en_passant_hash(pos);
     }
 
     Bitboard attackers(const Position& pos, const Square sq, const Color by) {
@@ -162,6 +158,27 @@ namespace chess::internal {
         return attackers(pos, king, opposite(color)) != 0;
     }
 
+    Bitboard pinned_pieces(const Position& pos, const Color color) {
+        const auto& enemies = pos.pieces[(int)opposite(color)];
+        const auto king = (Square)lsb(pos.pieces[(int)color][(int)PieceType::KING]);
+        const Bitboard queens = enemies[(int)PieceType::QUEEN];
+        Bitboard pinned = 0;
+
+        // Enemies that would attack the king on an empty board pin a piece that stands
+        // alone between them
+        const auto add = [&](Bitboard pinners, const auto& attacks) {
+            while (pinners) {
+                const auto pinner = (Square)pop_lsb(pinners);
+                const Bitboard between = attacks(king, 1ULL << (int)pinner) & attacks(pinner, 1ULL << (int)king) &
+                                         pos.occupancy_all;
+                if (between && !(between & (between - 1))) pinned |= between;
+            }
+        };
+        add(rook_attacks(king, 0) & (enemies[(int)PieceType::ROOK] | queens), rook_attacks);
+        add(bishop_attacks(king, 0) & (enemies[(int)PieceType::BISHOP] | queens), bishop_attacks);
+        return pinned & pos.occupancy[(int)color];
+    }
+
     void apply_move(Position& pos, const Move move) {
         const Square from = move.from();
         const Square to = move.to();
@@ -169,7 +186,7 @@ namespace chess::internal {
         const Color them = opposite(us);
         const PieceType type = get_piece_type(piece_at(pos, from));
 
-        pos.zobrist_hash ^= state_hash(pos);
+        pos.zobrist_hash ^= en_passant_hash(pos);
 
         if (move.is_capture()) {
             const Square victim = move.is_en_passant() ? en_passant_victim(to, us) : to;
@@ -185,22 +202,25 @@ namespace chess::internal {
             toggle_piece(pos, us, PieceType::ROOK, make_square(kingside ? 5 : 3, rank));
         }
 
-        pos.castle_rights &= KEPT_RIGHTS[(int)from] & KEPT_RIGHTS[(int)to];
+        const uint8_t kept_rights = pos.castle_rights & KEPT_RIGHTS[(int)from] & KEPT_RIGHTS[(int)to];
+        if (kept_rights != pos.castle_rights) {
+            pos.zobrist_hash ^= zobrist().castling(pos.castle_rights) ^ zobrist().castling(kept_rights);
+            pos.castle_rights = kept_rights;
+        }
         const bool double_push = type == PieceType::PAWN && std::abs((int)to - (int)from) == 16;
         pos.en_passant_square = double_push ? en_passant_victim(to, us) : Square::INVALID;
         pos.halfmove_clock = type == PieceType::PAWN || move.is_capture() ? 0 : pos.halfmove_clock + 1;
         if (us == Color::BLACK) ++pos.fullmove_number;
         pos.side_to_move = them;
 
-        pos.zobrist_hash ^= state_hash(pos);
+        pos.zobrist_hash ^= zobrist().black_to_move() ^ en_passant_hash(pos);
     }
 
     void apply_null_move(Position& pos) {
-        pos.zobrist_hash ^= state_hash(pos);
+        pos.zobrist_hash ^= zobrist().black_to_move() ^ en_passant_hash(pos);
         pos.en_passant_square = Square::INVALID;
         pos.halfmove_clock = 0;  // positions before the pass cannot be repeated after it
         pos.side_to_move = opposite(pos.side_to_move);
-        pos.zobrist_hash ^= state_hash(pos);
     }
 
     static void generate(const Position& pos, const bool tactical_only, MoveList& moves) {

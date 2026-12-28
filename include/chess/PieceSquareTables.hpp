@@ -154,53 +154,35 @@ namespace chess {
 
     class PieceSquareTables {
     private:
-        // Tables for each piece type (endgame and midgame)
-        std::array<std::array<int, 64>, 6> midgame_tables;
-        std::array<std::array<int, 64>, 6> endgame_tables;
+        struct Values {
+            int midgame;
+            int endgame;
+        };
+        std::array<std::array<Values, 64>, 6> tables;  // [piece_type][square], seen from White
+
+        [[nodiscard]] const Values& values(const PieceType pt, const Square sq, const Color c) const {
+            return tables[(int)pt][c == Color::WHITE ? (int)sq : (int)sq ^ 56];  // flip the rank, not the file
+        }
 
     public:
         PieceSquareTables() {
-            // Initialize with evaluation bonuses
-            std::copy(PAWN_MG, PAWN_MG + 64, midgame_tables[(int)PieceType::PAWN].begin());
-            std::copy(PAWN_EG, PAWN_EG + 64, endgame_tables[(int)PieceType::PAWN].begin());
-
-            std::copy(KNIGHT_MG, KNIGHT_MG + 64, midgame_tables[(int)PieceType::KNIGHT].begin());
-            std::copy(KNIGHT_EG, KNIGHT_EG + 64, endgame_tables[(int)PieceType::KNIGHT].begin());
-
-            std::copy(BISHOP_MG, BISHOP_MG + 64, midgame_tables[(int)PieceType::BISHOP].begin());
-            std::copy(BISHOP_EG, BISHOP_EG + 64, endgame_tables[(int)PieceType::BISHOP].begin());
-
-            std::copy(ROOK_MG, ROOK_MG + 64, midgame_tables[(int)PieceType::ROOK].begin());
-            std::copy(ROOK_EG, ROOK_EG + 64, endgame_tables[(int)PieceType::ROOK].begin());
-
-            std::copy(QUEEN_MG, QUEEN_MG + 64, midgame_tables[(int)PieceType::QUEEN].begin());
-            std::copy(QUEEN_EG, QUEEN_EG + 64, endgame_tables[(int)PieceType::QUEEN].begin());
-
-            std::copy(KING_MG, KING_MG + 64, midgame_tables[(int)PieceType::KING].begin());
-            std::copy(KING_EG, KING_EG + 64, endgame_tables[(int)PieceType::KING].begin());
+            const auto fill = [&](const PieceType type, const int (&midgame)[64], const int (&endgame)[64]) {
+                for (int sq = 0; sq < 64; ++sq) tables[(int)type][sq] = {midgame[sq], endgame[sq]};
+            };
+            fill(PieceType::PAWN, PAWN_MG, PAWN_EG);
+            fill(PieceType::KNIGHT, KNIGHT_MG, KNIGHT_EG);
+            fill(PieceType::BISHOP, BISHOP_MG, BISHOP_EG);
+            fill(PieceType::ROOK, ROOK_MG, ROOK_EG);
+            fill(PieceType::QUEEN, QUEEN_MG, QUEEN_EG);
+            fill(PieceType::KING, KING_MG, KING_EG);
         }
 
-
         [[nodiscard]] int get_midgame_value(const PieceType pt, const Square sq, const Color c) const {
-            if (c == Color::WHITE)
-                return midgame_tables[(int)pt][(int)sq];
-
-            // Flip rank only (not entire square)
-            const int file = (int)sq % 8;
-            const int rank = 7 - ((int)sq / 8);
-            const int flipped = rank * 8 + file;
-            return midgame_tables[(int)pt][flipped];
+            return values(pt, sq, c).midgame;
         }
 
         [[nodiscard]] int get_endgame_value(const PieceType pt, const Square sq, const Color c) const {
-            if (c == Color::WHITE)
-                return endgame_tables[(int)pt][(int)sq];
-
-            // Flip rank only
-            const int file = (int)sq % 8;
-            const int rank = 7 - ((int)sq / 8);
-            const int flipped = rank * 8 + file;
-            return endgame_tables[(int)pt][flipped];
+            return values(pt, sq, c).endgame;
         }
 
         [[nodiscard]] int get_value(const PieceType pt, const Square sq, const Color c, const int phase) const {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 
 #include "internal/EvalWeights.hpp"
@@ -16,16 +17,19 @@ namespace chess::internal {
 
     constexpr Bitboard file_of(const int sq) { return FILE_A << (sq & 7); }
 
-    constexpr Bitboard adjacent_files(const int sq) {
-        const Bitboard file = file_of(sq);
-        return ((file & ~FILE_A) >> 1) | ((file & ~FILE_H) << 1);
-    }
+    inline constexpr std::array<Bitboard, 8> ADJACENT_FILES = [] {
+        std::array<Bitboard, 8> files{};
+        for (int file = 0; file < 8; ++file)
+            files[file] = (file > 0 ? FILE_A << (file - 1) : 0) | (file < 7 ? FILE_A << (file + 1) : 0);
+        return files;
+    }();
+
+    constexpr Bitboard adjacent_files(const int sq) { return ADJACENT_FILES[sq & 7]; }
 
     /// All ranks in front of a square, seen from one side
     constexpr Bitboard ranks_ahead(const int sq, const Color color) {
-        const int rank = sq >> 3;
-        if (color == Color::BLACK) return (1ULL << (8 * rank)) - 1;
-        return rank == 7 ? 0 : ~0ULL << (8 * (rank + 1));
+        const int first = sq & 56;
+        return color == Color::BLACK ? (1ULL << first) - 1 : ~0xFFULL << first;
     }
 
     constexpr Bitboard pawn_attacks(const Bitboard pawns, const Color color) {

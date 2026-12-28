@@ -9,8 +9,9 @@ confidence interval; a range that includes 0 means the change is not proven eith
 Such short games exaggerate differences, so compare rows with each other rather than
 with ratings elsewhere.
 
-v9 was measured with a clock of 2 seconds plus 20 ms per move instead, v14 at 50 ms per move
-and 32 MB hash.
+v9 was measured with a clock of 2 seconds plus 20 ms per move instead, v14 and v15 at 50 ms per
+move and 32 MB hash. The match of v15 stopped early, once a gain of 20 Elo was reached, so its
+number is probably too high.
 
 **How to run one** (POSIX only):
 
@@ -42,6 +43,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v12 | New evaluation terms: connected pawns, outposts, kings near passed pawns, threats | v11 | 1000 | 433 | 249 | 318 | 55.8% | +40 (+21 to +59) |
 | v13 | King safety: safe checks, weak squares, pawn shelter and storm; weights fitted to v12's games | v12 | 1000 | 434 | 252 | 314 | 56.0% | +42 (+23 to +61) |
 | v14 | Singular extensions; prunes late quiet moves harder, guided by whether the position improves and by what worked as a reply (parts below) | v13 | 1000 | 398 | 319 | 283 | 55.8% | +40 (+22 to +58) |
+| v15 | 33% faster, see performance_notes.md; recognises drawn endgames, which was not a gain by itself | v14 with drawn endgames | 193 | 76 | 76 | 41 | 59.1% | +64 (+26 to +103) |
 
 ## Single features
 

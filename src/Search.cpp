@@ -94,6 +94,24 @@ bool has_pieces(const Position& pos, const Color color) {
     return pos.occupancy[(int)color] != (pieces[(int)PieceType::PAWN] | pieces[(int)PieceType::KING]);
 }
 
+/// Tells which pseudo-legal moves leave the own king in check. Most need no look at the
+/// board: only the king, pinned pieces and pawns that take en passant can expose it.
+class LegalityCheck {
+public:
+    LegalityCheck(const Position& pos, const bool in_check)
+        : us(pos.side_to_move), suspects(in_check ? ~0ULL : internal::pinned_pieces(pos, us) |
+                                                                pos.pieces[(int)us][(int)PieceType::KING]) {}
+
+    [[nodiscard]] bool legal(const Move move, const Position& next) const {
+        if (!internal::get_bit(suspects, move.from()) && !move.is_en_passant()) return true;
+        return !internal::is_in_check(next, us);
+    }
+
+private:
+    Color us;
+    internal::Bitboard suspects;
+};
+
 /// The piece taken by a capture
 PieceType captured_type(const Position& pos, const Move capture) {
     if (capture.is_en_passant()) return PieceType::PAWN;
@@ -241,6 +259,25 @@ private:
     int stable_depths = 0;
 };
 
+/// Remembers evaluations, because the search often comes back to the same position
+class EvaluationCache {
+public:
+    template <typename Evaluate>
+    Score get(const Hash hash, const Evaluate& evaluate) {
+        Entry& entry = entries[hash % SIZE];
+        if (entry.hash != hash) entry = {hash, evaluate()};
+        return entry.score;
+    }
+
+private:
+    static constexpr size_t SIZE = 1 << 15;
+    struct Entry {
+        Hash hash = 0;
+        Score score = 0;
+    };
+    std::vector<Entry> entries = std::vector<Entry>(SIZE);
+};
+
 struct RootMove {
     Move move;
     Score score = 0;
@@ -280,6 +317,7 @@ private:
     class MovePicker;
 
     // State of the current search
+    EvaluationCache evaluations;
     HistoryHeuristic history;
     ContinuationHistory continuations;
     KillerMoves killers;
@@ -300,13 +338,17 @@ private:
     std::optional<Clock::time_point> deadline;  // only set once depth 1 is complete
 
     bool should_abort();
+    Score static_evaluation(const Position& pos) {
+        return evaluations.get(pos.zobrist_hash, [&] { return internal::evaluate(pos, pst); });
+    }
     bool is_repetition(const Position& pos) const;
     bool search_root(const Position& root, int depth, Score alpha, Score beta, bool score_all_moves,
                      std::vector<RootMove>& root_moves);
-    Score search_child(const Position& next, int depth, Score alpha, Score beta, int ply, bool after_null = false);
-    Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool after_null,
+    Score search_child(const Position& next, int depth, Score alpha, Score beta, int ply, bool in_check,
+                       bool after_null = false);
+    Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool in_check, bool after_null,
                   Move excluded = Move());
-    Score quiescence(const Position& pos, Score alpha, Score beta, int ply);
+    Score quiescence(const Position& pos, Score alpha, Score beta, int ply, bool in_check);
     int move_score(Move move, const Position& pos, Move ttmove, int ply) const;
     int quiet_score(Move move, const Position& pos, int ply) const;
     void reward(Move best, const MoveList& tried, const Position& pos, int depth, int ply);
@@ -459,12 +501,12 @@ void Engine::Impl::store_result(const Position& pos, const Score score, const in
 // Quiescence Search - Handle Tactical Positions
 // ============================================================================
 
-Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score beta, const int ply) {
+Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score beta, const int ply, const bool in_check) {
     pv.clear(ply);
     if (should_abort()) return 0;
     ++nodes;
     if (internal::is_insufficient_material(pos)) return 0;  // after a capture
-    if (ply >= MAX_PLY) return internal::evaluate(pos, pst);
+    if (ply >= MAX_PLY) return static_evaluation(pos);
 
     Move ttmove;
     if (config.use_transposition_table) {
@@ -475,7 +517,6 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
     }
 
     const Color us = pos.side_to_move;
-    const bool in_check = internal::is_in_check(pos, us);
     // Looking for stalemate everywhere is too slow, so only do it where it is likely
     if (!in_check && !has_pieces(pos, us) && !internal::has_legal_move(pos)) return STALEMATE;
 
@@ -489,7 +530,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
         internal::generate_pseudo_legal_moves(pos, moves);
     } else {
         // Stand-pat: the side to move can usually do at least as well as doing nothing
-        best_score = internal::evaluate(pos, pst);
+        best_score = static_evaluation(pos);
         stand_pat = best_score;
         if (best_score >= beta) return best_score;
         alpha = std::max(alpha, best_score);
@@ -497,6 +538,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
     }
 
     MovePicker picker(*this, moves, pos, ttmove, ply);
+    const LegalityCheck check(pos, in_check);
     while (const std::optional<Move> picked = picker.next()) {
         const Move move = *picked;
         if (!in_check && config.use_selective_search) {
@@ -510,9 +552,9 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
         Position next = pos;
         internal::apply_move(next, move);
         ttable.prefetch(next.zobrist_hash);
-        if (internal::is_in_check(next, us)) continue;  // not legal
+        if (!check.legal(move, next)) continue;
 
-        const Score score = -quiescence(next, -beta, -alpha, ply + 1);
+        const Score score = -quiescence(next, -beta, -alpha, ply + 1, internal::is_in_check(next, next.side_to_move));
         if (aborted) return 0;
 
         if (score > best_score) {
@@ -533,33 +575,34 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
 // Main Search - Negamax with Alpha-Beta Pruning
 // ============================================================================
 
-/// Score of the position after a move, from the perspective of the side that played it
+/// Score of the position after a move, from the perspective of the side that played it.
+/// in_check says whether the move gives check.
 Score Engine::Impl::search_child(const Position& next, const int depth, const Score alpha, const Score beta,
-                                 const int ply, const bool after_null) {
+                                 const int ply, const bool in_check, const bool after_null) {
     path.push_back(next.zobrist_hash);
-    const Score score = -negamax(next, depth, -beta, -alpha, ply + 1, after_null);
+    const Score score = -negamax(next, depth, -beta, -alpha, ply + 1, in_check, after_null);
     path.pop_back();
     return score;
 }
 
 Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const Score beta, const int ply,
-                            const bool after_null, const Move excluded) {
+                            const bool in_check, const bool after_null, const Move excluded) {
     pv.clear(ply);
     if (should_abort()) return 0;
     if (is_repetition(pos) || internal::is_insufficient_material(pos)) return 0;
 
     const Color us = pos.side_to_move;
-    const bool in_check = internal::is_in_check(pos, us);
     if (pos.halfmove_clock >= 100) return in_check && !internal::has_legal_move(pos) ? -(CHECKMATE - ply) : 0;
 
     // Do not stop in the middle of a series of checks. The limit keeps long ones from
     // taking over the search.
     if (config.use_selective_search && in_check && ply < 2 * root_depth) ++depth;
 
-    if (ply >= MAX_PLY || (depth <= 0 && config.use_quiescence_search)) return quiescence(pos, alpha, beta, ply);
+    if (ply >= MAX_PLY || (depth <= 0 && config.use_quiescence_search))
+        return quiescence(pos, alpha, beta, ply, in_check);
     ++nodes;
     if (depth <= 0) {
-        if (internal::has_legal_move(pos)) return internal::evaluate(pos, pst);
+        if (internal::has_legal_move(pos)) return static_evaluation(pos);
         return in_check ? -(CHECKMATE - ply) : STALEMATE;
     }
 
@@ -575,7 +618,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     }
 
     const bool selective = config.use_selective_search && !open_window && !in_check && !is_mate(beta);
-    const Score static_score = in_check ? 0 : internal::evaluate(pos, pst);
+    const Score static_score = in_check ? 0 : static_evaluation(pos);
 
     // Is this side better off than before its last move? Then its good moves are more
     // likely to work, and it deserves a closer look.
@@ -593,7 +636,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         internal::apply_null_move(next);
         line[ply].played = ContinuationHistory::NONE;
         const int reduction = 3 + depth / 6;
-        const Score score = search_child(next, depth - 1 - reduction, beta - 1, beta, ply, true);
+        const Score score = search_child(next, depth - 1 - reduction, beta - 1, beta, ply, false, true);
         if (aborted) return 0;
         if (score >= beta) return is_mate(score) ? beta : score;  // a mate after passing proves nothing
     }
@@ -609,7 +652,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         const Score known = score_from_tt(entry->score, ply);
         if (!is_mate(known)) {
             const Score close = known - 2 * depth;
-            const Score others = negamax(pos, (depth - 1) / 2, close - 1, close, ply, true, ttmove);
+            const Score others = negamax(pos, (depth - 1) / 2, close - 1, close, ply, in_check, true, ttmove);
             if (aborted) return 0;
             pv.clear(ply);  // of what that search left there
             if (others < close) extension = 1;
@@ -620,6 +663,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     MoveList moves;
     internal::generate_pseudo_legal_moves(pos, moves);
     MovePicker picker(*this, moves, pos, ttmove, ply);
+    const LegalityCheck check(pos, in_check);
 
     const bool reduce_late_moves = config.use_selective_search && config.use_move_ordering &&
                                    depth >= MIN_SELECTIVE_DEPTH && !in_check;
@@ -635,7 +679,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         Position next = pos;
         internal::apply_move(next, move);
         ttable.prefetch(next.zobrist_hash);
-        if (internal::is_in_check(next, us)) continue;  // not legal
+        if (!check.legal(move, next)) continue;
         ++move_number;
 
         const bool quiet = !move.is_capture() && !move.is_promotion();
@@ -650,7 +694,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
 
         Score score;
         if (move_number == 1) {
-            score = search_child(next, depth - 1 + (move == ttmove ? extension : 0), alpha, beta, ply);
+            score = search_child(next, depth - 1 + (move == ttmove ? extension : 0), alpha, beta, ply, gives_check);
         } else {
             // Expect the first move to be best: check cheaply that this one is no
             // better, and search it properly only if it is.
@@ -659,9 +703,10 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
                 reduction = std::clamp(late_move_reduction(depth, move_number) - open_window - improving
                                            - quiet_score(move, pos, ply) / HISTORY_PER_REDUCTION, 0, depth - 2);
 
-            score = search_child(next, depth - 1 - reduction, alpha, alpha + 1, ply);
-            if (score > alpha && reduction > 0) score = search_child(next, depth - 1, alpha, alpha + 1, ply);
-            if (score > alpha && score < beta) score = search_child(next, depth - 1, alpha, beta, ply);
+            score = search_child(next, depth - 1 - reduction, alpha, alpha + 1, ply, gives_check);
+            if (score > alpha && reduction > 0)
+                score = search_child(next, depth - 1, alpha, alpha + 1, ply, gives_check);
+            if (score > alpha && score < beta) score = search_child(next, depth - 1, alpha, beta, ply, gives_check);
         }
         if (aborted) return 0;
 
@@ -713,12 +758,13 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
         Position next = root;
         internal::apply_move(next, scored[i].move);
         line[0].played = ContinuationHistory::index(internal::piece_at(root, scored[i].move.from()), scored[i].move.to());
+        const bool gives_check = internal::is_in_check(next, next.side_to_move);
         Score score;
         if (i == 0 || score_all_moves) {
-            score = search_child(next, depth - 1, alpha, beta, 0);
+            score = search_child(next, depth - 1, alpha, beta, 0, gives_check);
         } else {
-            score = search_child(next, depth - 1, alpha, alpha + 1, 0);
-            if (score > alpha && score < beta) score = search_child(next, depth - 1, alpha, beta, 0);
+            score = search_child(next, depth - 1, alpha, alpha + 1, 0, gives_check);
+            if (score > alpha && score < beta) score = search_child(next, depth - 1, alpha, beta, 0, gives_check);
         }
         if (aborted) break;
 
@@ -767,7 +813,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
     for (const auto& entry : game.history) path.push_back(entry.before.zobrist_hash);
     root_index = path.size();
     path.push_back(root.zobrist_hash);
-    line[0].static_score = internal::is_in_check(root, root.side_to_move) ? -INFINITE_SCORE : internal::evaluate(root, pst);
+    line[0].static_score = internal::is_in_check(root, root.side_to_move) ? -INFINITE_SCORE : static_evaluation(root);
     nodes = 0;
     aborted = false;
     deadline.reset();
@@ -788,7 +834,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
 
     // Something to return even if the search is stopped before finishing depth 1
     result.best_move = moves[0];
-    result.score = internal::evaluate(root, pst);
+    result.score = static_evaluation(root);
     result.pv = {moves[0]};
 
     std::optional<TimeManager> manager;

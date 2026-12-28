@@ -3,9 +3,14 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <vector>
+
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
 
 #include "chess/Move.hpp"
 #include "chess/types.hpp"
@@ -25,6 +30,29 @@ namespace chess::internal {
     };
     static_assert(sizeof(TTEntry) == 16);
 
+    /// Memory for a big table that is read all over the place. Asks for large pages, where
+    /// the system has them, so that finding the page takes less time.
+    template <typename T>
+    struct LargePageAllocator {
+        using value_type = T;
+        static constexpr std::align_val_t PAGE{2 * 1024 * 1024};
+
+        LargePageAllocator() = default;
+        template <typename U>
+        LargePageAllocator(const LargePageAllocator<U>&) {}
+
+        T* allocate(const size_t count) {
+            void* memory = ::operator new(count * sizeof(T), PAGE);
+#ifdef MADV_HUGEPAGE
+            madvise(memory, count * sizeof(T), MADV_HUGEPAGE);  // only a wish, so it may fail
+#endif
+            return static_cast<T*>(memory);
+        }
+        void deallocate(T* memory, size_t) { ::operator delete(memory, PAGE); }
+
+        bool operator==(const LargePageAllocator&) const { return true; }
+    };
+
     /// Remembers positions that were already searched. Positions that compete for the
     /// same place share a bucket, where the least valuable entry makes room for a new one.
     class TranspositionTable {
@@ -39,7 +67,7 @@ namespace chess::internal {
             std::array<TTEntry, 4> entries;
         };
 
-        std::vector<Bucket> buckets;
+        std::vector<Bucket, LargePageAllocator<Bucket>> buckets;
         size_t mask = 0;
         uint8_t generation = 0;
 
