@@ -5,7 +5,12 @@
 // The time is in milliseconds: either per move, or on the clock for the whole game plus an
 // increment per move, such as 3000+30. Running out of time loses the game.
 //
-// NEW and OLD are UCI programs. Keep a copy of build/release/bin/chess-uci before
+// NEW and OLD are UCI programs, and may be followed by options to set. To measure against
+// Stockfish at a chosen strength, for example:
+//
+//     chess-match chess-uci /usr/games/stockfish,UCI_LimitStrength=true,UCI_Elo=3000 40 120000+1000
+//
+// Keep a copy of build/release/bin/chess-uci before
 // changing the engine, then play the new build against it. Every random opening is
 // played twice, once with each colour. The result is from NEW's point of view; the
 // change is proven only if the Elo range does not include 0. Record it in
@@ -27,6 +32,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -43,10 +49,30 @@ constexpr int OPENING_PLIES = 8;
 constexpr int MAX_OPENING_SCORE = 80;  // centipawns, so that neither side starts out winning
 constexpr int MAX_GAME_PLIES = 300;    // longer games count as draws
 
+/// An engine as given on the command line: PATH or PATH,Option=Value,Option=Value
+struct EngineSpec {
+    std::string path;
+    std::vector<std::pair<std::string, std::string>> options;
+};
+
+EngineSpec parse_engine(const std::string& text) {
+    size_t end = text.find(',');
+    EngineSpec spec{text.substr(0, end), {}};
+    while (end != std::string::npos) {
+        const size_t start = end + 1;
+        end = text.find(',', start);
+        const std::string option = text.substr(start, end == std::string::npos ? end : end - start);
+        const size_t equals = option.find('=');
+        if (equals == 0 || equals == std::string::npos) throw std::invalid_argument("Not an option like Name=Value: " + option);
+        spec.options.emplace_back(option.substr(0, equals), option.substr(equals + 1));
+    }
+    return spec;
+}
+
 /// A UCI engine running in its own process
 class EngineProcess {
 public:
-    EngineProcess(const std::string& path, const int hash_mb) : path(path) {
+    EngineProcess(const EngineSpec& spec, const int hash_mb) : path(spec.path) {
         int to[2], from[2];  // close-on-exec, so other engines do not inherit them
         if (pipe2(to, O_CLOEXEC) != 0 || pipe2(from, O_CLOEXEC) != 0) throw std::runtime_error("Cannot create a pipe");
         pid = fork();
@@ -62,8 +88,15 @@ public:
         in = fdopen(to[1], "w");
         out = fdopen(from[0], "r");
         send("uci");
-        wait_for("uciok");
+        std::vector<std::string> known;
+        wait_for("uciok", &known);
         send("setoption name Hash value " + std::to_string(hash_mb));
+        for (const auto& [name, value] : spec.options) {
+            check_option(known, name, value);
+            send("setoption name " + name + " value " + value);
+        }
+        send("isready");
+        wait_for("readyok");
     }
 
     ~EngineProcess() {
@@ -81,12 +114,16 @@ public:
         std::fflush(in);
     }
 
-    /// Read up to the line that starts with this word and return the word after it
-    std::string wait_for(const std::string& word) {
+    /// Read up to the line that starts with this word and return the word after it.
+    /// The lines before it are added to "skipped", if given.
+    std::string wait_for(const std::string& word, std::vector<std::string>* skipped = nullptr) {
         char buffer[8192];
         while (std::fgets(buffer, sizeof buffer, out)) {
             const std::string line = buffer;
-            if (!line.starts_with(word)) continue;
+            if (!line.starts_with(word)) {
+                if (skipped) skipped->push_back(line);
+                continue;
+            }
             const size_t start = line.find_first_not_of(" \r\n", word.size());
             if (start == std::string::npos) return "";
             return line.substr(start, line.find_first_of(" \r\n", start) - start);
@@ -95,6 +132,20 @@ public:
     }
 
 private:
+    /// Engines ignore options they do not accept, and the match would measure something else
+    void check_option(const std::vector<std::string>& known, const std::string& name, const std::string& value) const {
+        const auto line = std::ranges::find_if(known, [&](const std::string& l) {
+            return l.starts_with("option name " + name + " type ");
+        });
+        if (line == known.end()) throw std::invalid_argument(path + " has no option " + name);
+        int min = 0, max = 0, number = 0;
+        char rest = 0;
+        const size_t range = line->find(" min ");
+        if (range == std::string::npos || std::sscanf(line->c_str() + range, " min %d max %d", &min, &max) != 2) return;
+        if (std::sscanf(value.c_str(), "%d%c", &number, &rest) != 1 || number < min || number > max)
+            throw std::invalid_argument(name + " must be a number from " + std::to_string(min) + " to " + std::to_string(max));
+    }
+
     std::string path;
     pid_t pid = -1;
     FILE* in = nullptr;
@@ -202,7 +253,8 @@ int number_argument(const int argc, char** argv, const int index, const int fall
 
 int main(int argc, char** argv) try {
     if (argc < 3) {
-        std::cerr << "Usage: chess-match NEW OLD [games=300] [time=15 or 3000+30] [games at once=4] [seed=1] [hash MB=16]\n";
+        std::cerr << "Usage: chess-match NEW OLD [games=300] [time=15 or 3000+30] [games at once=4] [seed=1] [hash MB=16]\n"
+                     "NEW and OLD: PATH or PATH,Option=Value,Option=Value\n";
         return 2;
     }
     std::signal(SIGPIPE, SIG_IGN);  // a crashed engine is reported when reading from it
@@ -210,6 +262,7 @@ int main(int argc, char** argv) try {
     const TimeControl time = parse_time(argc > 4 ? argv[4] : "15");
     const int workers = std::min(number_argument(argc, argv, 5, 4), games);
     const int hash_mb = number_argument(argc, argv, 7, 16);
+    const EngineSpec new_spec = parse_engine(argv[1]), old_spec = parse_engine(argv[2]);
     const std::vector<Opening> openings = random_openings(games / 2, number_argument(argc, argv, 6, 1));
 
     std::atomic<int> next = 0, wins = 0, draws = 0, losses = 0;
@@ -219,7 +272,7 @@ int main(int argc, char** argv) try {
         std::vector<std::jthread> threads;
         for (int i = 0; i < workers; ++i) threads.emplace_back([&] {
             try {
-                EngineProcess new_engine(argv[1], hash_mb), old_engine(argv[2], hash_mb);
+                EngineProcess new_engine(new_spec, hash_mb), old_engine(old_spec, hash_mb);
                 for (int game; (game = next++) < games;) {
                     const bool new_is_white = game % 2 == 0;
                     const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], time)
