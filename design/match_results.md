@@ -314,3 +314,15 @@ out of reach:
 
 It may count twice what the older king terms count already. If it is tried again, it should
 replace them instead of adding to them.
+
+**With pawn breaks and the pawn shield:** missing or far advanced shield pawns and pawn breaks
+near the king also raise the danger, and the older king terms were fitted again together with
+the new ones, so that nothing counts twice. Error on unseen positions 0.03147. It did not help
+either:
+
+| Games | W | D | L | Score | Elo (95% range) |
+|---|---|---|---|---|---|
+| 500 | 168 | 151 | 181 | 48.7% | -9 (-35 to +16) |
+
+The code is on the branch `tuning-scripts`, in `tuning/combo/combo.patch` with the weights in
+`w.txt`.
