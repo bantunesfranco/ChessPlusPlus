@@ -196,3 +196,15 @@ of v13, each version against v13:
 A better prediction made the engine weaker here. The new weights are 5 to 10% larger
 overall, while the margins for pruning stayed the same; that may be the reason. When tuning
 again, test the refitted weights on their own, and keep their scale.
+
+**For later:** the code is on the branch `pawn-breaks`. Try it again once the search is deeper,
+at 50 ms per move or more, first as it is and then in a smarter version. Whether a break is
+good depends on what follows, so that version should also know:
+
+- whether a rook or queen of ours is ready on the file that would open
+- whether the centre is closed, which is when breaks matter most
+- whose pieces are better placed for an open position
+- whether the push leaves a weak pawn or square behind
+
+Start with the open file and the closed centre. Before that, check in lost games against
+Stockfish whether missed or badly timed breaks cost points at all, and which kind.
