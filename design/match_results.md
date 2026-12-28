@@ -279,3 +279,18 @@ to think, v14 corrected 15 of the 38; the other 23 look like errors of judgement
 
 The two scales differ, and the move an engine picks always looks a little too good to it, so
 only the differences between kinds of positions mean much.
+
+## Drawn endgames (kept, same strength as v14)
+
+An advantage counts less where it is hard to win with: without pawns and at most a bishop
+ahead, with bishops on opposite colors, and the fewer pawns the stronger side has left.
+Against v14 at 50 ms per move, stopped once a gain of 20 Elo was out of reach:
+
+| Rules | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|
+| No pawns, opposite bishops | 669 | 207 | 239 | 223 | 48.8% | -8 (-29 to +13) | |
+| Few pawns as well | 1291 | 421 | 455 | 415 | 50.2% | +2 (-14 to +17) | yes |
+
+Not a gain in strength, but the scores are more honest: rook against bishop is now worth 0.15
+pawns instead of 2.65. `chess-tune` does not know these rules yet, so it should before the
+weights are fitted again.

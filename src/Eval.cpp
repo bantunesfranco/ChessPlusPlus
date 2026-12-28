@@ -38,12 +38,62 @@ namespace chess
             };
         }
 
+        namespace
+        {
+            // How much of an advantage counts, in 64ths
+            constexpr int FULL_SCALE = 64;
+
+            /// Some endgames are hard or impossible to win even with more material. How much
+            /// is an advantage of this side worth?
+            Term drawish_scale(const Position& pos, const Color strong)
+            {
+                const auto& ours = pos.pieces[(int)strong];
+                const auto& theirs = pos.pieces[(int)opposite(strong)];
+                const auto value = [](const PieceType type) { return PIECE_VALUES[(int)type]; };
+                const auto piece_value = [&](const auto& side) {
+                    int sum = 0;
+                    for (int type = (int)PieceType::KNIGHT; type <= (int)PieceType::QUEEN; ++type)
+                        sum += popcount(side[type]) * PIECE_VALUES[type];
+                    return sum;
+                };
+
+                // Without pawns, being up to a bishop ahead rarely wins
+                if (!ours[(int)PieceType::PAWN])
+                {
+                    const int our_value = piece_value(ours), their_value = piece_value(theirs);
+                    if (our_value - their_value <= value(PieceType::BISHOP))
+                    {
+                        const int scale = our_value < value(PieceType::ROOK)      ? 0
+                                          : their_value <= value(PieceType::BISHOP) ? 4
+                                                                                    : 14;
+                        return {scale, scale};
+                    }
+                }
+
+                // Bishops that never meet: each side holds the squares of its color
+                constexpr Bitboard DARK_SQUARES = 0xAA55AA55AA55AA55ULL;
+                const Bitboard our_bishops = ours[(int)PieceType::BISHOP];
+                const Bitboard their_bishops = theirs[(int)PieceType::BISHOP];
+                if (popcount(our_bishops) == 1 && popcount(their_bishops) == 1 &&
+                    !(our_bishops & DARK_SQUARES) != !(their_bishops & DARK_SQUARES))
+                {
+                    const bool only_bishops = piece_value(ours) == value(PieceType::BISHOP) &&
+                                              piece_value(theirs) == value(PieceType::BISHOP);
+                    return {FULL_SCALE, only_bishops ? 22 : 44};
+                }
+                // The fewer pawns are left, the easier it is to trade or sacrifice for all of them
+                return {FULL_SCALE, std::min(36 + 7 * popcount(ours[(int)PieceType::PAWN]), FULL_SCALE)};
+            }
+        }
+
         Score evaluate(const Position& pos, const PieceSquareTables& pst)
         {
             const Color us = pos.side_to_move;
             Scorer white{pst, {}}, black{pst, {}};
             visit_terms(pos, white, black);
-            const Term score = us == Color::WHITE ? white.total - black.total : black.total - white.total;
+            Term score = us == Color::WHITE ? white.total - black.total : black.total - white.total;
+            const Term scale = drawish_scale(pos, score.eg > 0 ? us : opposite(us));
+            score = {score.mg * scale.mg / FULL_SCALE, score.eg * scale.eg / FULL_SCALE};
             const int phase = game_phase(pos);
             // Even absurd amounts of material must not look like a forced mate
             constexpr Score LIMIT = CHECKMATE - 101;

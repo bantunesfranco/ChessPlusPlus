@@ -131,6 +131,31 @@ void test_kings() {
     prefers("4k3/p7/8/8/3K4/8/P7/8 w -", "4k3/p7/8/8/8/8/P7/K7 w -", "Active king in the endgame");
 }
 
+void test_drawn_endgames() {
+    const auto small = [](const std::string& position, const std::string& reason) {
+        const Score score = white_score(position), other_side = evaluator.evaluate_white(load(mirror(position + " - 0 1")));
+        std::cout << reason << ": " << score << std::endl;
+        assert(std::abs(score) < 100 && other_side == -score);
+    };
+    // A little more material is not enough without pawns
+    small("4k3/8/3b4/8/8/8/3R4/3K4 w -", "Rook against bishop");
+    small("4k3/8/3n4/8/8/8/3R4/3K4 w -", "Rook against knight");
+    small("4k3/8/3b4/8/8/3BB3/8/3K4 w -", "Two bishops against one");
+    small("4k3/4r3/8/8/8/3B4/3R4/3K4 w -", "Rook and bishop against rook");
+    small("4k3/8/3p4/8/8/3N4/8/3K4 w -", "Knight against pawn");
+    // but a lot more is
+    assert(white_score("4k3/8/8/8/8/8/3R4/3K4 w -") > 300);
+    assert(white_score("4k3/8/8/8/8/3BB3/8/3K4 w -") > 300);
+    assert(white_score("4k3/8/3r4/8/8/8/3Q4/3K4 w -") > 200);
+
+    // Pawns ahead, but the bishops never meet
+    prefers("4k3/8/3b4/1p6/1P6/P1P1B3/8/4K3 w -", "4k3/8/2b5/1p6/1P6/P1P1B3/8/4K3 w -", "Bishops on the same color");
+    small("4k3/8/2b5/1p6/1P6/P1P1B3/8/4K3 w -", "Bishops on opposite colors");
+
+    // The last pawns can be traded or taken for a piece: a pawn more on both sides helps
+    prefers("4k3/1p4p1/3b4/8/8/8/1P1R2P1/3K4 w -", "4k3/1p6/3b4/8/8/8/1P1R4/3K4 w -", "More pawns left to win with");
+}
+
 }  // namespace
 
 int main() {
@@ -139,6 +164,7 @@ int main() {
     test_pawns();
     test_pieces();
     test_kings();
+    test_drawn_endgames();
     std::cout << "Evaluation tests passed" << std::endl;
     return 0;
 }
