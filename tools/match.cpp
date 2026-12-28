@@ -1,6 +1,6 @@
 // Plays a match between two versions of the engine, to measure whether a change helps.
 //
-//     chess-match NEW OLD [games=300] [time=15] [games at once=4] [seed=1] [hash MB=16]
+//     chess-match NEW OLD [games=300] [time=15] [games at once=4] [seed=1] [hash MB=16] [goal=0] [games file]
 //
 // The time is in milliseconds: either per move, or on the clock for the whole game plus an
 // increment per move, such as 3000+30. Running out of time loses the game.
@@ -16,6 +16,15 @@
 // change is proven only if the Elo range does not include 0. Record it in
 // design/match_results.md.
 //
+// With a goal, such as 30, the match ends as soon as it is clear whether the gain is closer
+// to that many Elo or to none, which saves most of the games when a change is clearly good
+// or bad. The number of games is then the most that are played.
+//
+// With a games file, every game is added to it as a line RESULT;WHITE;BLACK;ENDING;MOVES.
+// The ending is "rules", "time" or "length". Moves are in UCI notation, and those the
+// engines chose are followed by their score (centipawns for the side to move, or #moves
+// to mate) and depth, such as g1f3/35/17.
+//
 // Leave at least one processor core free, or the engines disturb each other.
 // Needs a POSIX system.
 #include <algorithm>
@@ -25,10 +34,12 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -190,8 +201,32 @@ TimeControl parse_time(const std::string& text) {
 
 std::atomic<int> time_losses = 0;
 
-/// 1.0 if White wins, 0.5 for a draw, 0.0 if Black wins
-double play(EngineProcess& white, EngineProcess& black, const Opening& opening, const TimeControl& time) {
+/// "/score/depth" from the last complete line an engine printed about its search
+std::string search_summary(const std::vector<std::string>& lines) {
+    for (size_t i = lines.size(); i-- > 0;) {
+        if (!lines[i].starts_with("info ") || lines[i].find("bound") != std::string::npos) continue;
+        std::istringstream words(lines[i]);
+        std::string word, depth, score;
+        while (words >> word && word != "pv") {
+            if (word == "depth") words >> depth;
+            if (word == "score") {
+                words >> word >> score;
+                if (word == "mate") score = "#" + score;
+            }
+        }
+        if (!depth.empty() && !score.empty()) return "/" + score + "/" + depth;
+    }
+    return "";
+}
+
+struct Record {
+    std::string ending = "rules";
+    std::string moves;
+};
+
+/// 1.0 if White wins, 0.5 for a draw, 0.0 if Black wins. Writes the game down if there is
+/// a record to do it in.
+double play(EngineProcess& white, EngineProcess& black, const Opening& opening, const TimeControl& time, Record* record) {
     using Clock = std::chrono::steady_clock;
     double clocks[2] = {(double)time.clock, (double)time.clock};  // milliseconds, by color
     Board board;
@@ -199,6 +234,7 @@ double play(EngineProcess& white, EngineProcess& black, const Opening& opening, 
     for (const Move move : opening) {
         board.make_move(move);
         position += " " + move.to_uci();
+        if (record) record->moves += " " + move.to_uci();
     }
     white.send("ucinewgame");
     black.send("ucinewgame");
@@ -216,18 +252,22 @@ double play(EngineProcess& white, EngineProcess& black, const Opening& opening, 
             engine.send("go wtime " + std::to_string((int)clocks[0]) + " btime " + std::to_string((int)clocks[1]) +
                         " winc " + increment + " binc " + increment);
         }
-        const std::string move = engine.wait_for("bestmove");
+        std::vector<std::string> info;
+        const std::string move = engine.wait_for("bestmove", record ? &info : nullptr);
         if (!time.per_move) {
             clock -= std::chrono::duration<double, std::milli>(Clock::now() - start).count();
             if (clock < 0) {
                 ++time_losses;
+                if (record) record->ending = "time";
                 return board.side_to_move() == Color::WHITE ? 0 : 1;
             }
             clock += time.increment;
         }
         board.make_move(Move::from_uci(move));  // throws if illegal
         position += " " + move;
+        if (record) record->moves += " " + move + search_summary(info);
     }
+    if (record) record->ending = "length";
     return 0.5;
 }
 
@@ -242,6 +282,31 @@ void print_result(const int wins, const int draws, const int losses) {
                 elo(score), elo(score - margin), elo(score + margin));
 }
 
+/// Decides between "no gain" and "the gain is the goal" with 5% risk of error either way
+/// (a sequential probability ratio test). Both games with an opening count together, since
+/// they are not independent.
+class EarlyStop {
+public:
+    explicit EarlyStop(const double goal) : wanted(1 / (1 + std::pow(10, -goal / 400))) {}
+
+    /// Returns 1 if the goal is reached, -1 if it is out of reach, 0 if it is still open
+    int add(const double pair_score) {
+        ++pairs;
+        sum += pair_score;
+        squares += pair_score * pair_score;
+        if (pairs < MIN_PAIRS) return 0;
+        const double mean = sum / pairs, variance = std::max(squares / pairs - mean * mean, 0.01);
+        const double evidence = pairs * (wanted - 0.5) * (2 * mean - wanted - 0.5) / (2 * variance);
+        return evidence > LIMIT ? 1 : evidence < -LIMIT ? -1 : 0;
+    }
+
+private:
+    static constexpr int MIN_PAIRS = 30;
+    static constexpr double LIMIT = 2.944;  // log(0.95 / 0.05)
+    double wanted, sum = 0, squares = 0;    // scores per game, from 0 to 1
+    int pairs = 0;
+};
+
 int number_argument(const int argc, char** argv, const int index, const int fallback) {
     if (index >= argc) return fallback;
     const int value = std::atoi(argv[index]);
@@ -253,7 +318,7 @@ int number_argument(const int argc, char** argv, const int index, const int fall
 
 int main(int argc, char** argv) try {
     if (argc < 3) {
-        std::cerr << "Usage: chess-match NEW OLD [games=300] [time=15 or 3000+30] [games at once=4] [seed=1] [hash MB=16]\n"
+        std::cerr << "Usage: chess-match NEW OLD [games=300] [time=15 or 3000+30] [games at once=4] [seed=1] [hash MB=16] [goal=0] [games file]\n"
                      "NEW and OLD: PATH or PATH,Option=Value,Option=Value\n";
         return 2;
     }
@@ -263,11 +328,21 @@ int main(int argc, char** argv) try {
     const int workers = std::min(number_argument(argc, argv, 5, 4), games);
     const int hash_mb = number_argument(argc, argv, 7, 16);
     const EngineSpec new_spec = parse_engine(argv[1]), old_spec = parse_engine(argv[2]);
+    const int goal = argc > 8 && std::string(argv[8]) != "0" ? number_argument(argc, argv, 8, 0) : 0;
+    std::ofstream file;
+    if (argc > 9) {
+        file.open(argv[9], std::ios::app);
+        if (!file) throw std::runtime_error(std::string("Cannot write ") + argv[9]);
+    }
     const std::vector<Opening> openings = random_openings(games / 2, number_argument(argc, argv, 6, 1));
 
     std::atomic<int> next = 0, wins = 0, draws = 0, losses = 0;
-    std::mutex error_mutex;
+    std::mutex error_mutex, file_mutex;
     std::string error;
+    std::mutex pair_mutex;
+    std::vector<double> first_scores(games / 2, -1);  // of openings with one game finished
+    EarlyStop early_stop(goal);
+    int verdict = 0;
     {
         std::vector<std::jthread> threads;
         for (int i = 0; i < workers; ++i) threads.emplace_back([&] {
@@ -275,10 +350,23 @@ int main(int argc, char** argv) try {
                 EngineProcess new_engine(new_spec, hash_mb), old_engine(old_spec, hash_mb);
                 for (int game; (game = next++) < games;) {
                     const bool new_is_white = game % 2 == 0;
-                    const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], time)
-                                                            : play(old_engine, new_engine, openings[game / 2], time);
+                    Record record;
+                    Record* const wanted = file.is_open() ? &record : nullptr;
+                    const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], time, wanted)
+                                                            : play(old_engine, new_engine, openings[game / 2], time, wanted);
+                    if (wanted) {
+                        const std::lock_guard lock(file_mutex);
+                        file << (white_score == 1 ? "1-0" : white_score == 0 ? "0-1" : "1/2-1/2") << ';'
+                             << argv[new_is_white ? 1 : 2] << ';' << argv[new_is_white ? 2 : 1] << ';' << record.ending
+                             << ';' << record.moves.substr(1) << std::endl;
+                    }
                     const double score = new_is_white ? white_score : 1 - white_score;
                     ++(score == 1 ? wins : score == 0 ? losses : draws);
+                    if (!goal) continue;
+                    const std::lock_guard lock(pair_mutex);
+                    double& first = first_scores[game / 2];
+                    if (first < 0) first = score;
+                    else if (!verdict && (verdict = early_stop.add((first + score) / 2))) next = games;
                 }
             } catch (const std::exception& e) {
                 next = games;  // stop the match: the result would mean nothing
@@ -289,6 +377,7 @@ int main(int argc, char** argv) try {
     }
     if (!error.empty()) throw std::runtime_error(error);
     print_result(wins, draws, losses);
+    if (goal) std::printf("Goal of +%d Elo: %s\n", goal, verdict > 0 ? "reached" : verdict < 0 ? "out of reach" : "still open");
     if (time_losses > 0) std::printf("%d games were lost on time\n", (int)time_losses);
     return 0;
 } catch (const std::exception& e) {

@@ -137,6 +137,13 @@ Corrected versions, each against v10:
 
 They may be worth another try at longer times per move, where searches are deeper.
 
+**Second try, at 100 ms per move** and 64 MB hash, each against v13:
+
+| Change | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|
+| Singular extensions and reducing without a move | 600 | 210 | 230 | 160 | 54.2% | +29 (+7 to +51) | yes |
+| Continuation history | 600 | 181 | 212 | 207 | 47.8% | -15 (-38 to +7) | no |
+
 ## New evaluation terms (v12)
 
 Fitted together with all other weights to the same 952,662 positions as v10. The error on
@@ -155,6 +162,10 @@ difference of one or two can be luck.
 v11 misses 2, 3, 9, 17 and 23; v12 and v13 miss 3, 7, 9, 17 and 23. Counting the share of the
 time for which the right move was the first choice, v11 reaches 74% and v13 78%.
 
+This test no longer says much about strength. According to Stockfish 17.1, v13's own move is
+better than the expected one in positions 3, 9 and 17, and only 0.1 pawns worse in 23. Keep it
+as a check that nothing is broken.
+
 ## King safety (v13)
 
 968,077 positions from 12,000 games of v12. To see what the new terms themselves add, all
@@ -168,3 +179,20 @@ weights were also fitted to the same positions without them.
 
 Here the pawn shelter, removed in v5, comes back: with values from the tuner instead of a
 guess, and together with the other king terms.
+
+## Pawn breaks (not kept)
+
+Terms for pawns that attack an enemy pawn or could step up to do so, by whether another pawn
+covers the square and whether it is near the enemy king. 966,123 positions from 12,000 games
+of v13, each version against v13:
+
+| Weights | Error on unseen positions | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|---|
+| v13 | 0.03155 | | | | | | | |
+| All fitted again, no new terms | 0.03148 | 1000 | 341 | 232 | 427 | 45.7% | -30 (-49 to -11) | no |
+| All fitted again, with pawn breaks | 0.03145 | 1000 | 345 | 284 | 371 | 48.7% | -9 (-27 to +9) | no |
+| v13's, only the new terms fitted | 0.03153 | 1000 | 354 | 303 | 343 | 50.5% | +4 (-14 to +22) | no |
+
+A better prediction made the engine weaker here. The new weights are 5 to 10% larger
+overall, while the margins for pruning stayed the same; that may be the reason. When tuning
+again, test the refitted weights on their own, and keep their scale.
