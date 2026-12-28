@@ -242,7 +242,14 @@ As a control, the version they were tested against played its own copy to exactl
 
 Move ordering is not the problem: in 91% of cutoffs the first move was enough.
 
+More cuts on top of v14, each only while the position is not improving, against v14:
+
+| Change | Positions* | Games | W | D | L | Score | Elo (95% range) |
+|---|---|---|---|---|---|---|---|
+| Losing captures, first version | 75% | 179 | 51 | 61 | 67 | 45.5% | -31 (-73 to +10) |
+| Skip quiet moves with a bad record in the last 4 plies | 87% | 134 | 37 | 43 | 54 | 43.7% | -44 (-94 to +4) |
+| Both | 65% | 182 | 56 | 53 | 73 | 45.3% | -33 (-76 to +10) |
+
 **Worth another try: losing captures.** The first version came closest to even while searching
 30% fewer positions. Ideas: the first version again at more time per move, only reducing
-without ever skipping (96%* of the positions, not played yet), or skipping only while the
-position is not improving. Check first whether the captures it skips are ever good sacrifices.
+without ever skipping (96%* of the positions, not played yet). Check first whether the captures it skips are ever good sacrifices.
