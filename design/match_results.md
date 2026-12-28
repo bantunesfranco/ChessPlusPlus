@@ -143,6 +143,7 @@ They may be worth another try at longer times per move, where searches are deepe
 |---|---|---|---|---|---|---|---|
 | Singular extensions and reducing without a move | 600 | 210 | 230 | 160 | 54.2% | +29 (+7 to +51) | yes |
 | Continuation history | 600 | 181 | 212 | 207 | 47.8% | -15 (-38 to +7) | no |
+| Milder pruning by whether the position improves | 600 | 194 | 224 | 182 | 51.0% | +7 (-15 to +29) | no |
 
 ## New evaluation terms (v12)
 
@@ -208,3 +209,26 @@ good depends on what follows, so that version should also know:
 
 Start with the open file and the closed centre. Before that, check in lost games against
 Stockfish whether missed or badly timed breaks cost points at all, and which kind.
+
+## Harder pruning (none kept so far)
+
+Each change alone on top of v13 with singular extensions, at 50 ms per move and 32 MB hash.
+The matches stopped once a gain of 30 Elo was out of reach, which makes the numbers look
+worse than the changes are: read them as "no clear gain". Positions are those searched to
+depth 13 (depth 12 where marked *), compared with the version without the change.
+
+| Change | Positions | Games | W | D | L | Score | Elo (95% range) |
+|---|---|---|---|---|---|---|---|
+| Losing captures: skip in the last 6 plies if they lose over 0.8 pawns per ply, else reduce | 70% | 295 | 95 | 101 | 99 | 49.3% | -5 (-37 to +27) |
+| Losing captures: skip in the last 3 plies if they lose over 2 pawns per ply, else reduce | 86%* | 135 | 36 | 51 | 48 | 45.6% | -31 (-78 to +15) |
+| Late quiet moves: reduce more, and skip after half as many | 78% | 108 | 29 | 39 | 40 | 44.9% | -36 (-89 to +17) |
+| Late quiet moves: only reduce more | 86%* | 326 | 104 | 105 | 117 | 48.0% | -14 (-45 to +17) |
+| Reduce late moves at the root as well | 92% | 255 | 74 | 95 | 86 | 47.6% | -16 (-50 to +17) |
+| Null move: reduce more, above all when far ahead | 119% | 236 | 72 | 81 | 83 | 47.7% | -16 (-52 to +20) |
+
+Move ordering is not the problem: in 91% of cutoffs the first move was enough.
+
+**Worth another try: losing captures.** The first version came closest to even while searching
+30% fewer positions. Ideas: the first version again at more time per move, only reducing
+without ever skipping (96%* of the positions, not played yet), or skipping only while the
+position is not improving. Check first whether the captures it skips are ever good sacrifices.
