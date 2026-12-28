@@ -9,7 +9,8 @@ confidence interval; a range that includes 0 means the change is not proven eith
 Such short games exaggerate differences, so compare rows with each other rather than
 with ratings elsewhere.
 
-v9 was measured with a clock of 2 seconds plus 20 ms per move instead.
+v9 was measured with a clock of 2 seconds plus 20 ms per move instead, v14 at 50 ms per move
+and 32 MB hash.
 
 **How to run one** (POSIX only):
 
@@ -40,6 +41,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v11 | Remembers between moves which quiet moves worked | v10 | 1000 | 389 | 279 | 332 | 52.8% | +20 (+2 to +38) |
 | v12 | New evaluation terms: connected pawns, outposts, kings near passed pawns, threats | v11 | 1000 | 433 | 249 | 318 | 55.8% | +40 (+21 to +59) |
 | v13 | King safety: safe checks, weak squares, pawn shelter and storm; weights fitted to v12's games | v12 | 1000 | 434 | 252 | 314 | 56.0% | +42 (+23 to +61) |
+| v14 | Singular extensions; prunes late quiet moves harder, guided by whether the position improves and by what worked as a reply (parts below) | v13 | 1000 | 398 | 319 | 283 | 55.8% | +40 (+22 to +58) |
 
 ## Single features
 
@@ -210,7 +212,7 @@ good depends on what follows, so that version should also know:
 Start with the open file and the closed centre. Before that, check in lost games against
 Stockfish whether missed or badly timed breaks cost points at all, and which kind.
 
-## Harder pruning (none kept so far)
+## Harder pruning (v14)
 
 Each change alone on top of v13 with singular extensions, at 50 ms per move and 32 MB hash.
 The matches stopped once a gain of 30 Elo was out of reach, which makes the numbers look
@@ -225,6 +227,18 @@ depth 13 (depth 12 where marked *), compared with the version without the change
 | Late quiet moves: only reduce more | 86%* | 326 | 104 | 105 | 117 | 48.0% | -14 (-45 to +17) |
 | Reduce late moves at the root as well | 92% | 255 | 74 | 95 | 86 | 47.6% | -16 (-50 to +17) |
 | Null move: reduce more, above all when far ahead | 119% | 236 | 72 | 81 | 83 | 47.7% | -16 (-52 to +20) |
+
+Together, some of them work. The second row is v14: it reduces late quiet moves more and
+skips them after half as many, but only while the position is not improving, and sorts them
+with continuation history. None of these parts was a clear gain by itself.
+
+| Combination | Positions* | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|---|
+| Losing captures, late quiet moves, root and null move | 42% | 488 | 155 | 181 | 152 | 50.3% | +2 (-22 to +27) | no |
+| Late quiet moves, improving and continuation history | 84% | 366 | 141 | 118 | 107 | 54.6% | +32 (+3 to +62) | yes, v14 |
+
+As a control, the version they were tested against played its own copy to exactly 50% in
+500 games.
 
 Move ordering is not the problem: in 91% of cutoffs the first move was enough.
 

@@ -43,6 +43,9 @@ constexpr int TACTICAL_SCORE = 500'000;
 constexpr int KILLER_SCORE = 90'000;
 constexpr int MAX_HISTORY_SCORE = 16'384;
 
+// A move this much better or worse than average is searched one ply more or less deep
+constexpr int HISTORY_PER_REDUCTION = 8'000;
+
 // Half the width of the score window that a new depth starts with, and the first
 // depth that uses one
 constexpr Score ASPIRATION_WINDOW = 25;
@@ -51,13 +54,20 @@ constexpr int ASPIRATION_DEPTH = 5;
 // Selective search leaves shallow searches alone
 constexpr int MIN_SELECTIVE_DEPTH = 3;
 
+// Without a move from an earlier search to try first, a search this deep is slow. One
+// that is less deep finds such a move for the next time.
+constexpr int MIN_DEPTH_WITHOUT_MOVE = 4;
+
+// From this depth on, check whether the best known move is the only good one
+constexpr int MIN_SINGULAR_DEPTH = 7;
+
 /// How many plies less to search the n-th move. Good moves tend to come first.
 int late_move_reduction(const int depth, const int move_number) {
     static const auto table = [] {
         std::array<std::array<int8_t, 64>, MAX_PLY + 1> t{};
         for (int d = 1; d <= MAX_PLY; ++d)
             for (int n = 1; n < 64; ++n)
-                t[d][n] = (int8_t)(0.75 + std::log(d) * std::log(n) / 2.25);
+                t[d][n] = (int8_t)(1.0 + std::log(d) * std::log(n) / 1.9);
         return t;
     }();
     return table[std::min(depth, MAX_PLY)][std::min(move_number, 63)];
@@ -71,8 +81,11 @@ constexpr Score PRUNING_MARGIN = 80;
 // What a capture may gain in position on top of the piece it takes
 constexpr Score CAPTURE_MARGIN = 150;
 
-/// After this many moves without success, the remaining quiet ones are skipped
-constexpr int late_move_limit(const int depth) { return 3 + depth * depth; }
+/// After this many moves without success, the remaining quiet ones are skipped. Skipping
+/// twice as early only pays off where the position is not getting better.
+constexpr int late_move_limit(const int depth, const bool improving) {
+    return (3 + depth * depth) / (improving ? 1 : 2);
+}
 
 /// Does a side have anything besides its king and pawns? If not, it may be in
 /// zugzwang, where every move makes things worse and passing would be better.
@@ -92,18 +105,11 @@ class HistoryHeuristic {
 private:
     std::array<std::array<std::array<int, 64>, 64>, 2> history{};  // [color][from][to]
 
+public:
     void add(const Color color, const Move m, const int bonus) {
         int& score = history[(int)color][(int)m.from()][(int)m.to()];
         // Pulls less the closer the score is to the limit, so it can never pass it
         score += bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE;
-    }
-
-public:
-    /// One move was good enough, while those tried before it were not
-    void reward(const Color color, const Move best, const MoveList& tried, const int depth) {
-        const int bonus = std::min(16 * depth * depth, 1200);
-        add(color, best, bonus);
-        for (const Move m : tried) add(color, m, -bonus);
     }
 
     /// Older experience counts less
@@ -116,6 +122,36 @@ public:
     [[nodiscard]] int get_score(const Color color, const Move m) const {
         return history[(int)color][(int)m.from()][(int)m.to()];
     }
+};
+
+/// How well a quiet move does as a follow-up to an earlier move, by either side
+class ContinuationHistory {
+public:
+    static constexpr int NONE = -1;
+
+    /// Number for a piece going to a square, which is what follow-ups are remembered for
+    static int index(const Piece piece, const Square to) { return (int)piece * 64 + (int)to; }
+
+    void clear() { std::ranges::fill(scores, 0); }
+
+    /// Older experience counts less
+    void age() {
+        for (int16_t& score : scores) score /= 2;
+    }
+
+    void add(const int earlier, const int move, const int bonus) {
+        if (earlier == NONE) return;
+        int16_t& score = scores[earlier * SIZE + move];
+        score = (int16_t)(score + bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE);
+    }
+
+    [[nodiscard]] int get(const int earlier, const int move) const {
+        return earlier == NONE ? 0 : scores[earlier * SIZE + move];
+    }
+
+private:
+    static constexpr int SIZE = 12 * 64;
+    std::vector<int16_t> scores = std::vector<int16_t>(SIZE * SIZE);
 };
 
 /// Quiet moves that recently caused a cutoff at the same distance from the root
@@ -232,7 +268,10 @@ public:
                         std::vector<RootMove>& root_moves);
 
     /// Forget what earlier searches learned about moves
-    void forget() { history = {}; }
+    void forget() {
+        history = {};
+        continuations.clear();
+    }
 
     /// Put moves in the order in which they are searched
     void order_moves(MoveList& moves, const Position& pos, Move ttmove, int ply) const;
@@ -242,11 +281,19 @@ private:
 
     // State of the current search
     HistoryHeuristic history;
+    ContinuationHistory continuations;
     KillerMoves killers;
     PrincipalVariation pv;
     std::vector<Hash> path;      // hashes of the game so far and the line being searched
     size_t root_index = 0;       // where the searched line starts in path
     int root_depth = 0;          // depth of the current iteration
+
+    /// What is known about every position on the line being searched
+    struct Ply {
+        Score static_score = -INFINITE_SCORE;  // lowest possible when in check
+        int played = -1;                       // the move being searched, see ContinuationHistory
+    };
+    std::array<Ply, MAX_PLY + 1> line;
     uint64_t nodes = 0;
     bool aborted = false;
     std::stop_token stop_token;
@@ -257,9 +304,12 @@ private:
     bool search_root(const Position& root, int depth, Score alpha, Score beta, bool score_all_moves,
                      std::vector<RootMove>& root_moves);
     Score search_child(const Position& next, int depth, Score alpha, Score beta, int ply, bool after_null = false);
-    Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool after_null);
+    Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool after_null,
+                  Move excluded = Move());
     Score quiescence(const Position& pos, Score alpha, Score beta, int ply);
     int move_score(Move move, const Position& pos, Move ttmove, int ply) const;
+    int quiet_score(Move move, const Position& pos, int ply) const;
+    void reward(Move best, const MoveList& tried, const Position& pos, int depth, int ply);
     static std::optional<Score> usable_score(const TTEntry& entry, int depth, Score alpha, Score beta, int ply);
     void store_result(const Position& pos, Score score, int depth, Score alpha, Score beta, int ply, Move best_move);
 };
@@ -327,7 +377,30 @@ int Engine::Impl::move_score(const Move move, const Position& pos, const Move tt
     }
 
     if (killers.is_killer(ply, move)) return KILLER_SCORE;
-    return history.get_score(pos.side_to_move, move);
+    return quiet_score(move, pos, ply);
+}
+
+/// How well a quiet move has done so far: anywhere, as a reply to the last move, and as a
+/// follow-up to the own move before that
+int Engine::Impl::quiet_score(const Move move, const Position& pos, const int ply) const {
+    const int index = ContinuationHistory::index(internal::piece_at(pos, move.from()), move.to());
+    int score = history.get_score(pos.side_to_move, move);
+    if (ply >= 1) score += continuations.get(line[ply - 1].played, index);
+    if (ply >= 2) score += continuations.get(line[ply - 2].played, index);
+    return score;
+}
+
+/// One quiet move was good enough, while those tried before it were not
+void Engine::Impl::reward(const Move best, const MoveList& tried, const Position& pos, const int depth, const int ply) {
+    const int bonus = std::min(16 * depth * depth, 1200);
+    const auto add = [&](const Move move, const int amount) {
+        const int index = ContinuationHistory::index(internal::piece_at(pos, move.from()), move.to());
+        history.add(pos.side_to_move, move, amount);
+        if (ply >= 1) continuations.add(line[ply - 1].played, index, amount);
+        if (ply >= 2) continuations.add(line[ply - 2].played, index, amount);
+    };
+    add(best, bonus);
+    for (const Move move : tried) add(move, -bonus);
 }
 
 // ============================================================================
@@ -470,7 +543,7 @@ Score Engine::Impl::search_child(const Position& next, const int depth, const Sc
 }
 
 Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const Score beta, const int ply,
-                            const bool after_null) {
+                            const bool after_null, const Move excluded) {
     pv.clear(ply);
     if (should_abort()) return 0;
     if (is_repetition(pos) || internal::is_insufficient_material(pos)) return 0;
@@ -492,8 +565,10 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
 
     const bool open_window = beta - alpha > 1;
     Move ttmove;
-    if (config.use_transposition_table) {
-        if (const std::optional<TTEntry> entry = ttable.lookup(pos.zobrist_hash)) {
+    std::optional<TTEntry> entry;
+    if (config.use_transposition_table && excluded == Move()) {
+        entry = ttable.lookup(pos.zobrist_hash);
+        if (entry) {
             if (const auto score = usable_score(*entry, depth, alpha, beta, ply)) return *score;
             ttmove = entry->best_move;
         }
@@ -502,18 +577,44 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     const bool selective = config.use_selective_search && !open_window && !in_check && !is_mate(beta);
     const Score static_score = in_check ? 0 : internal::evaluate(pos, pst);
 
+    // Is this side better off than before its last move? Then its good moves are more
+    // likely to work, and it deserves a closer look.
+    line[ply].static_score = in_check ? -INFINITE_SCORE : static_score;
+    const bool improving = !in_check && ply >= 2 && static_score > line[ply - 2].static_score;
+
     // So far ahead that the opponent will not allow this position
-    if (selective && depth <= MAX_PRUNING_DEPTH && static_score - PRUNING_MARGIN * depth >= beta) return static_score;
+    if (selective && depth <= MAX_PRUNING_DEPTH && static_score - PRUNING_MARGIN * (depth - improving) >= beta)
+        return static_score;
 
     // Null move: if the position is still too good for the opponent to allow after
     // passing, it would be with a real move as well.
     if (selective && !after_null && depth >= MIN_SELECTIVE_DEPTH && has_pieces(pos, us) && static_score >= beta) {
         Position next = pos;
         internal::apply_null_move(next);
+        line[ply].played = ContinuationHistory::NONE;
         const int reduction = 3 + depth / 6;
         const Score score = search_child(next, depth - 1 - reduction, beta - 1, beta, ply, true);
         if (aborted) return 0;
         if (score >= beta) return is_mate(score) ? beta : score;  // a mate after passing proves nothing
+    }
+
+    if (config.use_selective_search && depth >= MIN_DEPTH_WITHOUT_MOVE && ttmove == Move() && excluded == Move())
+        --depth;
+
+    // Is the best known move the only good one? Then everything depends on it, so search
+    // it deeper. To find out, search the others less deep and see if any comes close.
+    int extension = 0;
+    if (config.use_selective_search && depth >= MIN_SINGULAR_DEPTH && ttmove != Move() && ply < 2 * root_depth &&
+        entry->depth >= depth - 3 && entry->bound != Bound::UPPER) {
+        const Score known = score_from_tt(entry->score, ply);
+        if (!is_mate(known)) {
+            const Score close = known - 2 * depth;
+            const Score others = negamax(pos, (depth - 1) / 2, close - 1, close, ply, true, ttmove);
+            if (aborted) return 0;
+            pv.clear(ply);  // of what that search left there
+            if (others < close) extension = 1;
+            else if (close >= beta && !open_window) return close;  // several moves are too good for the opponent
+        }
     }
 
     MoveList moves;
@@ -530,6 +631,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
 
     while (const std::optional<Move> picked = picker.next()) {
         const Move move = *picked;
+        if (move == excluded) continue;
         Position next = pos;
         internal::apply_move(next, move);
         ttable.prefetch(next.zobrist_hash);
@@ -538,23 +640,24 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
 
         const bool quiet = !move.is_capture() && !move.is_promotion();
         const bool gives_check = internal::is_in_check(next, next.side_to_move);
+        line[ply].played = ContinuationHistory::index(internal::piece_at(pos, move.from()), move.to());
 
         // Quiet moves that come late, or that cannot make up for being far behind
         if (selective && quiet && !gives_check && move_number > 1 && !is_mate(best_score) &&
             depth <= MAX_PRUNING_DEPTH &&
-            (move_number > late_move_limit(depth) || static_score + PRUNING_MARGIN * (depth + 1) <= alpha))
+            (move_number > late_move_limit(depth, improving) || static_score + PRUNING_MARGIN * (depth + 1) <= alpha))
             continue;
 
         Score score;
         if (move_number == 1) {
-            score = search_child(next, depth - 1, alpha, beta, ply);
+            score = search_child(next, depth - 1 + (move == ttmove ? extension : 0), alpha, beta, ply);
         } else {
             // Expect the first move to be best: check cheaply that this one is no
             // better, and search it properly only if it is.
             int reduction = 0;
             if (reduce_late_moves && quiet && move_number > 3 && !killers.is_killer(ply, move) && !gives_check)
-                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window
-                                           - history.get_score(us, move) / (MAX_HISTORY_SCORE / 2), 0, depth - 2);
+                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window - improving
+                                           - quiet_score(move, pos, ply) / HISTORY_PER_REDUCTION, 0, depth - 2);
 
             score = search_child(next, depth - 1 - reduction, alpha, alpha + 1, ply);
             if (score > alpha && reduction > 0) score = search_child(next, depth - 1, alpha, alpha + 1, ply);
@@ -573,13 +676,17 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         if (alpha >= beta) {
             if (quiet) {
                 killers.store(ply, move);
-                history.reward(us, move, tried, depth);
+                reward(move, tried, pos, depth, ply);
             }
             break;
         }
         if (quiet) tried.add(move);
     }
-    if (move_number == 0) return in_check ? -(CHECKMATE - ply) : STALEMATE;
+    if (move_number == 0) {
+        if (excluded != Move()) return alpha;  // it is the only move
+        return in_check ? -(CHECKMATE - ply) : STALEMATE;
+    }
+    if (excluded != Move()) return best_score;  // says nothing about the whole position
 
     store_result(pos, best_score, depth, original_alpha, beta, ply, best_move);
     return best_score;
@@ -605,6 +712,7 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
     for (size_t i = 0; i < scored.size() && best_score < beta; ++i) {
         Position next = root;
         internal::apply_move(next, scored[i].move);
+        line[0].played = ContinuationHistory::index(internal::piece_at(root, scored[i].move.from()), scored[i].move.to());
         Score score;
         if (i == 0 || score_all_moves) {
             score = search_child(next, depth - 1, alpha, beta, 0);
@@ -653,11 +761,13 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
     const Position& root = game.position;
     ttable.new_search();
     history.age();
+    continuations.age();
     killers = {};
     path.clear();
     for (const auto& entry : game.history) path.push_back(entry.before.zobrist_hash);
     root_index = path.size();
     path.push_back(root.zobrist_hash);
+    line[0].static_score = internal::is_in_check(root, root.side_to_move) ? -INFINITE_SCORE : internal::evaluate(root, pst);
     nodes = 0;
     aborted = false;
     deadline.reset();
