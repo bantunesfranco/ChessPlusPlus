@@ -383,3 +383,34 @@ and the others are searched as before. That saves 15% of the positions to depth 
 Against v17 at 50 ms per move and 32 MB hash: 73 wins, 42 draws, 39 losses, stopped early once
 a gain of 20 Elo was reached. Something else was using part of the computer at the time, which
 slowed down both sides alike. The gain is likely much smaller than 78 Elo.
+
+## Counted rules for quiet moves and passing (not kept)
+
+Counted like the losing captures, on top of v18: from 2.5 pawns behind, fewer than one in 400
+quiet moves is good at any depth; 1 to 3% of the late moves that are skipped despite a good
+record are; and searching less deeply after a null move gives the same answer when at least
+2.5 pawns ahead, but cuts wrongly in 8 to 15% of the cases when it is close. The rules made
+from that: skip quiet moves from 1.2 pawns plus 0.3 per ply behind, up to 8 plies from the
+end; do not skip late ones with a good record; reduce the null move by one or two plies more
+from 2 and 4 pawns ahead. All together they save 7% of the positions in a typical search.
+
+Against v18 at 50 ms per move and 32 MB hash: 124 wins, 157 draws, 146 losses, -18 Elo (-44 to
++8), stopped once a gain of 20 Elo was out of reach.
+
+## Pawn breaks and king danger with Stockfish as the teacher (not played)
+
+Fitted to Stockfish's scores like v17, they explain almost nothing new: the error on unseen
+positions goes from 0.01378 to 0.01377 with pawn breaks and to 0.01375 with breaks, shield and
+king danger together. Such a fit takes seconds and is a quick way to test new terms.
+
+## A bonus for the side to move (not kept)
+
+Of 25 features that could explain what the evaluation misses against Stockfish's scores on
+61,729 positions, one stands out: whose turn it is. It is worth 0.37 pawns and explains 10.5%
+of the squared error, all others less than 0.4% each. Fitted, the bonus is 0.38 pawns in the
+middlegame and 0.24 in the endgame.
+
+Against v18 at 50 ms per move and 32 MB hash: 139 wins, 174 draws, 156 losses, -13 Elo (-38 to
++12), stopped once a gain of 20 Elo was out of reach. The search looks at the next moves
+anyway, so it may know already what the turn is worth. A smaller bonus was not tried.
+
