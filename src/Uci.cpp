@@ -27,13 +27,16 @@ constexpr int MAX_HASH_MB = 4096;
 constexpr milliseconds MOVE_OVERHEAD{50};
 
 // Moves the game is assumed to last when the GUI does not say
-constexpr int EXPECTED_MOVES_TO_GO = 30;
+constexpr int EXPECTED_MOVES_TO_GO = 22;
+
+/// If the GUI says how many moves the clock has to last for, plan for no more than this
+constexpr int MAX_MOVES_TO_GO = 40;
 
 /// Share out the clock: a time to aim for, and a limit for moves that need more thought
 void set_clock_limits(SearchLimits& limits, const milliseconds remaining, const milliseconds increment,
                       const int moves_to_go) {
     const milliseconds available = std::max(remaining - MOVE_OVERHEAD, milliseconds(1));
-    const milliseconds budget = remaining / std::clamp(moves_to_go, 1, EXPECTED_MOVES_TO_GO) + increment * 3 / 4;
+    const milliseconds budget = remaining / std::clamp(moves_to_go, 1, MAX_MOVES_TO_GO) + increment * 3 / 4;
     limits.target = std::clamp(budget, milliseconds(1), available);
 
     // Never spend most of the clock on one move, unless it is the last before new time
@@ -163,7 +166,7 @@ private:
 
             if (word == "depth") limits.depth = (int)std::clamp<long long>(number, 1, MAX_DEPTH);
             else if (word == "movetime") limits.time = milliseconds(std::max(number, 1LL));
-            else if (word == "movestogo") moves_to_go = (int)std::clamp<long long>(number, 1, EXPECTED_MOVES_TO_GO);
+            else if (word == "movestogo") moves_to_go = (int)std::clamp<long long>(number, 1, MAX_MOVES_TO_GO);
             else if (word == (white ? "wtime" : "btime")) remaining = milliseconds(number);
             else if (word == (white ? "winc" : "binc")) increment = milliseconds(std::max(number, 0LL));
         }

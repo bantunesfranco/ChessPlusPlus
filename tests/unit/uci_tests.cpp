@@ -107,6 +107,8 @@ void test_time_control() {
     // With an hour on the clock, a forced move is still played at once
     assert(elapsed("position fen 7k/8/8/8/8/8/6q1/7K w - - 0 1\ngo wtime 3600000 btime 3600000\n") < 2000);
     assert(elapsed("go wtime 1000 btime 1000 movestogo 1\n") < 2000);
+    // The clock has to last for more moves here, so no single one may take much of it
+    assert(elapsed("go wtime 4000 btime 4000 movestogo 40\n") < 1500);
 }
 
 void test_options() {

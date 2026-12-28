@@ -230,7 +230,8 @@ public:
     TimeManager(const std::chrono::milliseconds target, const size_t legal_moves)
         : target(std::chrono::duration<double>(target).count()), only_move(legal_moves == 1) {}
 
-    bool enough(const SearchResult& result) {
+    /// best_share is the part of the last depth's work that went into the best move
+    bool enough(const SearchResult& result, const double best_share) {
         if (only_move) return true;
         // Searching deeper cannot improve on a mate that is within the searched depth
         if (is_mate(result.score) && CHECKMATE - std::abs(result.score) <= result.depth) return true;
@@ -238,6 +239,7 @@ public:
         stable_depths = result.best_move == best_move ? stable_depths + 1 : 0;
         double share = MAX_SHARE - SHARE_PER_STABLE_DEPTH * std::min(stable_depths, MAX_STABLE_DEPTHS);
         if (result.depth > 1 && result.score < score - SCORE_DROP) share *= DROP_FACTOR;
+        share *= std::clamp(EFFORT_BASE - EFFORT_SLOPE * best_share, MIN_EFFORT_FACTOR, MAX_EFFORT_FACTOR);
         best_move = result.best_move;
         score = result.score;
         return result.search_time >= target * share;
@@ -251,6 +253,13 @@ private:
     static constexpr int MAX_STABLE_DEPTHS = 6;
     static constexpr Score SCORE_DROP = 25;
     static constexpr double DROP_FACTOR = 1.5;
+
+    // If most of the work goes into one move, the others are easy to refute and the choice
+    // is clear. If not, several moves are close and more time may change the choice.
+    static constexpr double EFFORT_BASE = 2.0;
+    static constexpr double EFFORT_SLOPE = 1.5;
+    static constexpr double MIN_EFFORT_FACTOR = 0.5;
+    static constexpr double MAX_EFFORT_FACTOR = 1.6;
 
     double target;  // seconds
     bool only_move;
@@ -281,6 +290,7 @@ private:
 struct RootMove {
     Move move;
     Score score = 0;
+    uint64_t nodes = 0;  // spent on this move at the current depth
 };
 
 }  // namespace
@@ -759,6 +769,7 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
         internal::apply_move(next, scored[i].move);
         line[0].played = ContinuationHistory::index(internal::piece_at(root, scored[i].move.from()), scored[i].move.to());
         const bool gives_check = internal::is_in_check(next, next.side_to_move);
+        const uint64_t nodes_before = nodes;
         Score score;
         if (i == 0 || score_all_moves) {
             score = search_child(next, depth - 1, alpha, beta, 0, gives_check);
@@ -766,6 +777,7 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
             score = search_child(next, depth - 1, alpha, alpha + 1, 0, gives_check);
             if (score > alpha && score < beta) score = search_child(next, depth - 1, alpha, beta, 0, gives_check);
         }
+        scored[i].nodes += nodes - nodes_before;
         if (aborted) break;
 
         scored[i].score = score;
@@ -850,6 +862,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
         Score alpha = std::max(result.score - window, -INFINITE_SCORE);
         Score beta = std::min(result.score + window, INFINITE_SCORE);
 
+        for (RootMove& move : root_moves) move.nodes = 0;
         bool found = false;
         while (search_root(root, depth, alpha, beta, score_all_moves, root_moves)) {
             const Score score = root_moves[0].score;
@@ -875,7 +888,11 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
         if (config.on_iteration_complete) config.on_iteration_complete(result);
         if (progress_callback) progress_callback(depth, nodes);
 
-        if (manager && manager->enough(result)) break;
+        if (manager) {
+            uint64_t total = 0;
+            for (const RootMove& move : root_moves) total += move.nodes;
+            if (manager->enough(result, total ? (double)root_moves[0].nodes / (double)total : 1)) break;
+        }
         if (time) {
             deadline = start + *time;
             if (Clock::now() >= *deadline) break;
@@ -952,7 +969,7 @@ Engine::Analysis Engine::analyze(const Board& board, const int depth) {
     analysis.pv = result.pv;
     analysis.score = result.score;
     analysis.depth = result.depth;
-    for (const auto& [move, score] : root_moves) analysis.move_scores.emplace_back(move, score);
+    for (const RootMove& root : root_moves) analysis.move_scores.emplace_back(root.move, root.score);
     return analysis;
 }
 

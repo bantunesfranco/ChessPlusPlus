@@ -10,7 +10,7 @@ Such short games exaggerate differences, so compare rows with each other rather 
 with ratings elsewhere.
 
 v9 was measured with a clock of 2 seconds plus 20 ms per move instead, v14 and v15 at 50 ms per
-move and 32 MB hash. The match of v15 stopped early, once a gain of 20 Elo was reached, so its
+move and 32 MB hash, v16 like v9 with a clock. The match of v15 stopped early, once a gain of 20 Elo was reached, so its
 number is probably too high.
 
 **How to run one** (POSIX only):
@@ -44,6 +44,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v13 | King safety: safe checks, weak squares, pawn shelter and storm; weights fitted to v12's games | v12 | 1000 | 434 | 252 | 314 | 56.0% | +42 (+23 to +61) |
 | v14 | Singular extensions; prunes late quiet moves harder, guided by whether the position improves and by what worked as a reply (parts below) | v13 | 1000 | 398 | 319 | 283 | 55.8% | +40 (+22 to +58) |
 | v15 | 33% faster, see performance_notes.md; recognises drawn endgames, which was not a gain by itself | v14 with drawn endgames | 193 | 76 | 76 | 41 | 59.1% | +64 (+26 to +103) |
+| v16 | Spends the clock by how hard the choice is, and more of it (games with a clock only) | v15 | 1000 | 336 | 376 | 288 | 52.4% | +17 (0 to +34) |
 
 ## Single features
 
@@ -117,6 +118,18 @@ the usual share of the clock. No game was lost on time.
 |---|---|---|---|---|---|---|---|
 | 2 s + 20 ms per move | v8 | 600 | 260 | 196 | 144 | 59.7% | +68 (+45 to +91) |
 | 6 s + 60 ms per move | v8 | 200 | 80 | 65 | 55 | 56.2% | +44 (+4 to +84) |
+
+**v16:** if most of the work of a depth goes into the best move, the choice is clear and the
+search stops sooner; if it is spread over several moves, it goes on longer. In half of 72
+positions from games against Stockfish 75% or more went into the best move, in a quarter less
+than half. The engine also plans for 22 more moves instead of 30, because it used only about
+three quarters of the time it aimed for. Against v15, with a clock of 2 s + 20 ms and 32 MB
+hash, no game lost on time:
+
+| Version | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|
+| Only the first | 1000 | 323 | 384 | 293 | 51.5% | +10 (-6 to +27) | |
+| Both | 1000 | 336 | 376 | 288 | 52.4% | +17 (0 to +34) | yes, v16 |
 
 ## Search refinements that were tried for v11
 
