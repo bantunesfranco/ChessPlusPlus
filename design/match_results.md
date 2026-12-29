@@ -47,6 +47,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v16 | Spends the clock by how hard the choice is, and more of it (games with a clock only) | v15 | 1000 | 336 | 376 | 288 | 52.4% | +17 (0 to +34) |
 | v17 | Weights tuned with Stockfish's scores as the target, instead of the engine's own | v16 | 1000 | 379 | 279 | 342 | 51.8% | +13 (-5 to +31), not proven |
 | v18 | Skips captures that lose more than two pawns | v17 | 154 | 73 | 42 | 39 | 61.0% | +78 (+32 to +127), stopped early |
+| v19 | Judges captures by the evaluation's own values (a bug since v8); knows that the wrong bishop does not win | v18 | 1000 | 348 | 336 | 316 | 51.6% | +11 (-6 to +29), not proven |
 
 ## Single features
 
@@ -462,3 +463,5 @@ those of the evaluation, which has had a rook at up to 7.4 and a queen at up to 
 it was tuned (v8). So it could overlook that taking a rook or queen saves the game. In one of
 the endgames above it believed that promoting to a rook next to the king wins.
 
+The fixed version against v18 at 50 ms per move and 32 MB hash, a fixed 1000 games: 348 wins,
+336 draws, 316 losses, +11 Elo (-6 to +29). Kept as v19, since it corrects an error.
