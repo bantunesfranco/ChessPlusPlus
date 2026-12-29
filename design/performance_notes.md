@@ -39,5 +39,10 @@ piece-square values up to date with every move about 2%.
 - Try the move from the transposition table before generating the others. This changes the
   order of moves a little, so it needs a match
 
+**Compiler:** built with Clang 21 and link-time optimization (`--toolchain clang.toml`), v19
+with the changes above is 11% faster than with GCC 15.2, again with the same positions
+searched. Clang without link-time optimization gives 5%, a recorded profile on top another 4%
+(not used, since it needs a run of the engine for every build).
+
 **What did not help:** link-time optimization (no difference) and profile-guided
 optimization (7% slower) with GCC 15.2.

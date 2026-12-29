@@ -21,6 +21,8 @@ forge build -p release                       # library, engine and tools
 forge -m gui/project.toml run -p release     # the board
 ```
 
+With Clang, add `--toolchain clang.toml`; the engine is about 10% faster then.
+
 The release profile optimizes for the CPU it is built on, so the programs may not run on
 older ones. The board and `chess-match` need Linux or another POSIX system.
 

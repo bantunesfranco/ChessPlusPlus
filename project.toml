@@ -15,7 +15,7 @@ debug_info = true
 opt            = "max"
 debug_info     = false
 asserts        = false
-lto            = false
+lto            = true   # 5% faster with Clang, no difference with GCC
 flags.gcc_like = ["-march=native"]   # binaries only run on CPUs like the build machine's
 
 [lib.chess-engine]

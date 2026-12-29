@@ -12,7 +12,7 @@ using namespace chess::internal;
 
 namespace {
 
-constexpr Score P = 100, N = 320, B = 330, R = 500, Q = 900;
+constexpr Score P = 100, N = 320, R = 500, Q = 900;
 
 void expect(const std::string& fen, const std::string& uci, const Score wanted) {
     const Position pos = parse_fen(fen);
