@@ -432,3 +432,22 @@ is not even, and versions should be compared at the same levels.
 **Directly against v14,** with a clock of 2 s + 20 ms and 32 MB hash, a fixed 500 games: 232
 wins, 123 draws, 145 losses, 58.7%, +61 Elo (+35 to +88). The steps from v14 to v18 add up to
 +170, which shows how much matches that stop early exaggerate.
+
+**Where v18 loses ground,** analysed like v14, over 6695 moves:
+
+| | v14, 60 games | v18, 120 games |
+|---|---|---|
+| Stockfish's choice | 49% | 49% |
+| Average cost of a move | 0.10 pawns | 0.08 pawns |
+| Mistakes of a pawn or more, per 60 games | 38 | 29 |
+| of these in the middlegame | 30 | 20 |
+| corrected with 20 seconds to think | 39% | 36% |
+| Too optimistic in endgames without pawns of its own | 2.2 pawns | 0.1 pawns |
+| Too optimistic in endgames, on average | 1.7 pawns | 1.1 pawns |
+
+The opponents differ a little (v14 had 2850, 3000 and 3150 in equal parts), so small
+differences mean nothing. The drawn endgame rules did what they should. Two kinds of endgames
+are still misjudged: a bishop with a rook pawn whose last square it cannot cover (v18 sees 5.7
+pawns, Stockfish 0.4 to 0.6, in 2 games of over 80 moves each), and a few pawns more in
+positions where nothing can break through. Most of the cost, 55%, is in the middlegame.
+
