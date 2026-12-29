@@ -385,6 +385,11 @@ Against v17 at 50 ms per move and 32 MB hash: 73 wins, 42 draws, 39 losses, stop
 a gain of 20 Elo was reached. Something else was using part of the computer at the time, which
 slowed down both sides alike. The gain is likely much smaller than 78 Elo.
 
+The rule judges exchanges by textbook values, not by those of the evaluation. Counted on v19,
+that does no harm: every capture it skips loses more than two pawns by the real values as well,
+and they are good in only 0.2% of the cases. With the real values it would skip 3% more, mostly
+a rook for a minor piece in the endgame, but 0.5 to 1.2% of those are good. So it stays.
+
 ## Counted rules for quiet moves and passing (not kept)
 
 Counted like the losing captures, on top of v18: from 2.5 pawns behind, fewer than one in 400
