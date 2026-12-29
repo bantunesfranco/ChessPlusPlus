@@ -104,18 +104,56 @@ namespace chess
             return {FULL_SCALE, std::min(36 + 7 * popcount(ours[(int)PieceType::PAWN]), FULL_SCALE)};
         }
 
+        namespace
+        {
+            /// Adds up everything but what the pieces are worth where they stand
+            struct TermScorer
+            {
+                static constexpr bool KNOWS_PIECE_VALUES = true;
+                Term total;
+
+                template <size_t N>
+                void add(const std::array<Term, N>& table, const int index = 0) { total += table[index]; }
+            };
+
+            /// From White's advantage to the score for the side to move
+            Score finish(const Position& pos, const Term advantage)
+            {
+                const Color us = pos.side_to_move;
+                Term score = us == Color::WHITE ? advantage : Term{} - advantage;
+                const Term scale = drawish_scale(pos, score.eg > 0 ? us : opposite(us));
+                score = {score.mg * scale.mg / FULL_SCALE, score.eg * scale.eg / FULL_SCALE};
+                const int phase = game_phase(pos);
+                // Even absurd amounts of material must not look like a forced mate
+                constexpr Score LIMIT = CHECKMATE - 101;
+                return std::clamp((score.mg * phase + score.eg * (256 - phase)) / 256, -LIMIT, LIMIT);
+            }
+        }
+
         Score evaluate(const Position& pos, const PieceSquareTables& pst)
         {
-            const Color us = pos.side_to_move;
             Scorer white{pst, {}}, black{pst, {}};
             visit_terms(pos, white, black);
-            Term score = us == Color::WHITE ? white.total - black.total : black.total - white.total;
-            const Term scale = drawish_scale(pos, score.eg > 0 ? us : opposite(us));
-            score = {score.mg * scale.mg / FULL_SCALE, score.eg * scale.eg / FULL_SCALE};
-            const int phase = game_phase(pos);
-            // Even absurd amounts of material must not look like a forced mate
-            constexpr Score LIMIT = CHECKMATE - 101;
-            return std::clamp((score.mg * phase + score.eg * (256 - phase)) / 256, -LIMIT, LIMIT);
+            return finish(pos, white.total - black.total);
+        }
+
+        Score evaluate(const Position& pos, PawnCache& cache)
+        {
+            PawnCache::Entry& pawns = cache.find(pos);
+            const std::array<Bitboard, 2> key = {pos.pieces[0][(int)PieceType::PAWN],
+                                                 pos.pieces[1][(int)PieceType::PAWN]};
+            if (pawns.pawns != key)
+            {
+                TermScorer white{}, black{};
+                pawns.pawns = key;
+                pawns.passed = {visit_pawn_structure(pos, Color::WHITE, white),
+                                visit_pawn_structure(pos, Color::BLACK, black)};
+                pawns.score = white.total - black.total;
+            }
+            TermScorer white{pawns.score}, black{};
+            white.total += pos.piece_values;
+            visit_other_terms(pos, pawns.passed[0], pawns.passed[1], white, black);
+            return finish(pos, white.total - black.total);
         }
     }
 

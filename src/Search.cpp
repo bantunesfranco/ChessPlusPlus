@@ -334,6 +334,7 @@ private:
 
     // State of the current search
     EvaluationCache evaluations;
+    internal::PawnCache pawns;
     HistoryHeuristic history;
     ContinuationHistory continuations;
     KillerMoves killers;
@@ -355,7 +356,7 @@ private:
 
     bool should_abort();
     Score static_evaluation(const Position& pos) {
-        return evaluations.get(pos.zobrist_hash, [&] { return internal::evaluate(pos, pst); });
+        return evaluations.get(pos.zobrist_hash, [&] { return internal::evaluate(pos, pawns); });
     }
     bool is_repetition(const Position& pos) const;
     bool search_root(const Position& root, int depth, Score alpha, Score beta, bool score_all_moves,

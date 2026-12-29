@@ -18,6 +18,10 @@ comparison.
 | Large memory pages for the transposition table (Linux only) | 6% |
 | Remember evaluations, keep both values of a square together, ready-made pawn masks, do not clear new move lists | 5% together |
 
+**After v19:** another 5.5%, again with the same positions searched. Remembering what pawn
+structures are worth and which pawns are passed gives 3 to 5%, keeping material and the
+piece-square values up to date with every move about 2%.
+
 **Where the time went before** (callgrind on v13, about 5,800 instructions per position):
 
 | Part | Share |
@@ -32,7 +36,6 @@ comparison.
 **Ideas for later:**
 
 - Judge captures that may lose material only once their turn comes: 1%, for quite some code
-- Remember what pawn structures are worth
 - Try the move from the transposition table before generating the others. This changes the
   order of moves a little, so it needs a match
 

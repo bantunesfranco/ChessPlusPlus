@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 
+#include "internal/PieceValues.hpp"
 #include "internal/ZobristHasher.hpp"
 
 namespace chess::internal {
@@ -15,7 +16,14 @@ namespace chess::internal {
             toggle_bit(pos.pieces[(int)color][(int)type], sq);
             toggle_bit(pos.occupancy[(int)color], sq);
             toggle_bit(pos.occupancy_all, sq);
-            pos.board[(int)sq] = (uint8_t)(get_bit(pos.occupancy_all, sq) ? piece : Piece::NONE);
+            const Term value = PIECE_VALUES_ON[(int)piece][(int)sq];
+            if (get_bit(pos.occupancy_all, sq)) {
+                pos.board[(int)sq] = (uint8_t)piece;
+                pos.piece_values += value;
+            } else {
+                pos.board[(int)sq] = (uint8_t)Piece::NONE;
+                pos.piece_values = pos.piece_values - value;
+            }
             pos.zobrist_hash ^= zobrist().piece(piece, sq);
         }
 

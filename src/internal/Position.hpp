@@ -6,6 +6,7 @@
 #include "chess/Move.hpp"
 #include "chess/types.hpp"
 #include "internal/Bitboard.hpp"
+#include "internal/EvalWeights.hpp"
 
 namespace chess::internal {
 
@@ -31,6 +32,7 @@ namespace chess::internal {
         Bitboard occupancy[2]{};    // All pieces per color
         Bitboard occupancy_all = 0; // All pieces on board
         std::array<uint8_t, 64> board = empty_board();  // The Piece on every square
+        Term piece_values;  // What the pieces are worth where they stand, White's minus Black's
 
         // Game state
         Color side_to_move = Color::WHITE;

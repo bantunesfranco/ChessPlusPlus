@@ -55,9 +55,38 @@ namespace chess::internal {
         [[nodiscard]] Bitboard without_king() const { return pawns | minors() | rooks | queens; }
     };
 
-    /// Everything about one side that does not depend on what the enemy pieces attack
+    /// A visitor that takes Position::piece_values instead says so with KNOWS_PIECE_VALUES
     template <typename Visitor>
-    AttackMap visit_pieces(const Position& pos, const Color us, Visitor& visitor) {
+    inline constexpr bool WANTS_PIECE_VALUES = !requires { Visitor::KNOWS_PIECE_VALUES; };
+
+    /// What depends only on where the pawns of both sides stand. Returns the passed pawns.
+    template <typename Visitor>
+    Bitboard visit_pawn_structure(const Position& pos, const Color us, Visitor& visitor) {
+        const Bitboard our_pawns = pos.pieces[(int)us][(int)PieceType::PAWN];
+        const Bitboard their_pawns = pos.pieces[(int)opposite(us)][(int)PieceType::PAWN];
+        const Bitboard attacked = pawn_attacks(our_pawns, us);
+        Bitboard passed = 0;
+        for (Bitboard bb = our_pawns; bb;) {
+            const int sq = pop_lsb(bb);
+            const Bitboard ahead = ranks_ahead(sq, us);
+            const int rank = us == Color::WHITE ? sq >> 3 : 7 - (sq >> 3);
+            const bool doubled = our_pawns & ahead & file_of(sq);
+            if (doubled) visitor.add(DOUBLED_PAWN);
+            if (!(our_pawns & adjacent_files(sq))) visitor.add(ISOLATED_PAWN);
+            if (get_bit(attacked, (Square)sq) || (our_pawns & adjacent_files(sq) & (0xFFULL << (sq & 56))))
+                visitor.add(CONNECTED_PAWN, rank);
+            if (!doubled && !(their_pawns & ahead & (file_of(sq) | adjacent_files(sq)))) {
+                visitor.add(PASSED_PAWN, rank);
+                passed |= 1ULL << sq;
+            }
+        }
+        return passed;
+    }
+
+    /// Everything about one side that does not depend on what the enemy pieces attack, except
+    /// for the pawn structure
+    template <typename Visitor>
+    AttackMap visit_pieces(const Position& pos, const Color us, const Bitboard passed_pawns, Visitor& visitor) {
         const Color them = opposite(us);
         const auto& pieces = pos.pieces[(int)us];
         const Bitboard our_pawns = pieces[(int)PieceType::PAWN];
@@ -77,8 +106,10 @@ namespace chess::internal {
         const auto each = [&](const PieceType type, const auto& visit) {
             for (Bitboard bb = pieces[(int)type]; bb;) {
                 const int sq = pop_lsb(bb);
-                visitor.add(MATERIAL, (int)type);
-                visitor.add_square(type, (Square)sq, us);
+                if constexpr (WANTS_PIECE_VALUES<Visitor>) {
+                    visitor.add(MATERIAL, (int)type);
+                    visitor.add_square(type, (Square)sq, us);
+                }
                 visit(sq);
             }
         };
@@ -98,23 +129,14 @@ namespace chess::internal {
                 visitor.add(OUTPOST, piece);
         };
 
-        each(PieceType::PAWN, [&](const int sq) {
-            const Bitboard ahead = ranks_ahead(sq, us);
-            const int rank = rank_of(sq);
-            const bool doubled = our_pawns & ahead & file_of(sq);
-            if (doubled) visitor.add(DOUBLED_PAWN);
-            if (!(our_pawns & adjacent_files(sq))) visitor.add(ISOLATED_PAWN);
-            if (get_bit(map.pawns, (Square)sq) || (our_pawns & adjacent_files(sq) & (0xFFULL << (sq & 56))))
-                visitor.add(CONNECTED_PAWN, rank);
-
-            if (!doubled && !(their_pawns & ahead & (file_of(sq) | adjacent_files(sq)))) {
-                const int next = us == Color::WHITE ? sq + 8 : sq - 8;
-                visitor.add(PASSED_PAWN, rank);
-                visitor.add(PASSED_OWN_KING, king_distance(own_king, next));
-                visitor.add(PASSED_ENEMY_KING, king_distance(king, next));
-                if (get_bit(pos.occupancy[(int)them], (Square)next)) visitor.add(PASSED_BLOCKED, rank);
-            }
-        });
+        if constexpr (WANTS_PIECE_VALUES<Visitor>) each(PieceType::PAWN, [](int) {});
+        for (Bitboard bb = passed_pawns; bb;) {
+            const int sq = pop_lsb(bb);
+            const int next = us == Color::WHITE ? sq + 8 : sq - 8;
+            visitor.add(PASSED_OWN_KING, king_distance(own_king, next));
+            visitor.add(PASSED_ENEMY_KING, king_distance(king, next));
+            if (get_bit(pos.occupancy[(int)them], (Square)next)) visitor.add(PASSED_BLOCKED, rank_of(sq));
+        }
         each(PieceType::KNIGHT, [&](const int sq) {
             map.knights |= KNIGHT_ATTACKS[sq];
             add_attacks(KNIGHT_ATTACKS[sq], KNIGHT_MOBILITY, KNIGHT_ATTACK);
@@ -193,18 +215,27 @@ namespace chess::internal {
         add_checks(PieceType::QUEEN, (diagonal | straight) & ours.queens);
     }
 
+    /// All terms but those of the pawn structure, which leaves the passed pawns
+    template <typename Visitor>
+    void visit_other_terms(const Position& pos, const Bitboard passed_white, const Bitboard passed_black,
+                           Visitor& white, Visitor& black) {
+        const AttackMap by_white = visit_pieces(pos, Color::WHITE, passed_white, white);
+        const AttackMap by_black = visit_pieces(pos, Color::BLACK, passed_black, black);
+        visit_threats(pos, Color::WHITE, by_white, by_black, white);
+        visit_threats(pos, Color::BLACK, by_black, by_white, black);
+        visit_king_dangers(pos, Color::WHITE, by_white, by_black, white);
+        visit_king_dangers(pos, Color::BLACK, by_black, by_white, black);
+    }
+
     /// Go through everything that counts. The visitors, one for each side, get
     /// add(table, index) for a term from EvalWeights.hpp and add_square(type, square,
     /// color) for a piece's place. The evaluation adds them up; the tuner in tools/
     /// records them.
     template <typename Visitor>
     void visit_terms(const Position& pos, Visitor& white, Visitor& black) {
-        const AttackMap by_white = visit_pieces(pos, Color::WHITE, white);
-        const AttackMap by_black = visit_pieces(pos, Color::BLACK, black);
-        visit_threats(pos, Color::WHITE, by_white, by_black, white);
-        visit_threats(pos, Color::BLACK, by_black, by_white, black);
-        visit_king_dangers(pos, Color::WHITE, by_white, by_black, white);
-        visit_king_dangers(pos, Color::BLACK, by_black, by_white, black);
+        const Bitboard passed_white = visit_pawn_structure(pos, Color::WHITE, white);
+        const Bitboard passed_black = visit_pawn_structure(pos, Color::BLACK, black);
+        visit_other_terms(pos, passed_white, passed_black, white, black);
     }
 
 }  // namespace chess::internal

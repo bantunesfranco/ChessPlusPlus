@@ -5,6 +5,7 @@
 #include <random>
 #include <string>
 
+#include "internal/Evaluation.hpp"
 #include "internal/Fen.hpp"
 #include "internal/Position.hpp"
 
@@ -50,11 +51,20 @@ void check_pins(const Position& pos, const MoveList& moves) {
         if (!get_bit(suspects, move.from()) && !move.is_en_passant()) assert(keeps_king_safe(pos, move));
 }
 
+/// The evaluation with a memory has to agree with the one that works out everything
+void check_evaluation(const Position& pos) {
+    static const PieceSquareTables tables;
+    static PawnCache cache;
+    assert(evaluate(pos, cache) == evaluate(pos, tables));
+    assert(evaluate(pos, cache) == evaluate(pos, tables));  // now from memory
+}
+
 int play(Position pos, std::mt19937& random) {
     int plies = 0;
     for (; plies < 200; ++plies) {
         check_board(pos);
         check_hash(pos);
+        check_evaluation(pos);
         MoveList moves;
         generate_pseudo_legal_moves(pos, moves);
         check_pins(pos, moves);
@@ -89,7 +99,7 @@ int main() {
     int plies = 0;
     for (const char* fen : {"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
                             "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
-                            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+                            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", "4k3/8/8/3n4/8/8/8/R3K3 w - - 0 1",
                             "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1"})
         for (int game = 0; game < 40; ++game) plies += play(parse_fen(fen), random);
     std::cout << "Position tests passed after " << plies << " random moves" << std::endl;
