@@ -152,6 +152,19 @@ void test_drawn_endgames() {
     prefers("4k3/8/3b4/1p6/1P6/P1P1B3/8/4K3 w -", "4k3/8/2b5/1p6/1P6/P1P1B3/8/4K3 w -", "Bishops on the same color");
     small("4k3/8/2b5/1p6/1P6/P1P1B3/8/4K3 w -", "Bishops on opposite colors");
 
+    // A rook pawn needs a bishop that covers the square where it promotes, or the king
+    // sits in that corner for good
+    const auto dead_draw = [](const std::string& position) {
+        return white_score(position) == 0 && evaluator.evaluate_white(load(mirror(position + " - 0 1"))) == 0;
+    };
+    assert(dead_draw("7k/8/6KP/5B2/8/8/8/8 w -"));
+    assert(dead_draw("8/7k/5K2/7P/7P/3B4/8/8 b -"));
+    assert(dead_draw("k7/8/1K6/P7/8/8/3B4/8 w -"));
+    assert(white_score("7k/8/6KP/4B3/8/8/8/8 b -") > 300);     // the right bishop
+    assert(white_score("7k/8/6KP/5B2/8/8/6P1/8 w -") > 300);   // another pawn
+    assert(white_score("8/8/6KP/5B2/8/2k5/8/8 w -") > 300);    // the king is too far away
+    assert(white_score("7k/8/6KP/5N2/8/8/8/8 b -") > 300);     // a knight can cover it
+
     // The last pawns can be traded or taken for a piece: a pawn more on both sides helps
     prefers("4k3/1p4p1/3b4/8/8/8/1P1R2P1/3K4 w -", "4k3/1p6/3b4/8/8/8/1P1R4/3K4 w -", "More pawns left to win with");
 }

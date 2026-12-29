@@ -451,3 +451,8 @@ are still misjudged: a bishop with a rook pawn whose last square it cannot cover
 pawns, Stockfish 0.4 to 0.6, in 2 games of over 80 moves each), and a few pawns more in
 positions where nothing can break through. Most of the cost, 55%, is in the middlegame.
 
+**Since then:** a rook pawn with bishops that do not cover its corner now counts as a draw if
+the other king is next to the corner. That can be proven, see `has_wrong_bishop()`, so no match
+was played. Stockfish does not see it either: in 201 of 600 random positions of this kind it
+gives the stronger side more than 0.6 pawns after 400,000 positions.
+

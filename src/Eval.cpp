@@ -38,6 +38,31 @@ namespace chess
             };
         }
 
+        namespace
+        {
+            constexpr Bitboard DARK_SQUARES = 0xAA55AA55AA55AA55ULL;
+
+            /// Bishops and pawns on one rook file, but no bishop covers the corner where they
+            /// promote. A king next to that corner can always step into it: the bishops do not
+            /// attack it, and the other king would have to stand next to this one. In the corner
+            /// it is never in check, so it is stalemate at worst, and whatever promotes there
+            /// is taken. So it is a draw however many bishops and pawns there are.
+            bool has_wrong_bishop(const Position& pos, const Color strong)
+            {
+                const auto& ours = pos.pieces[(int)strong];
+                const auto& theirs = pos.pieces[(int)opposite(strong)];
+                const Bitboard pawns = ours[(int)PieceType::PAWN], bishops = ours[(int)PieceType::BISHOP];
+                const bool a_file = pawns && !(pawns & ~FILE_A), h_file = pawns && !(pawns & ~FILE_H);
+                if (!bishops || (!a_file && !h_file) || theirs[(int)PieceType::PAWN]) return false;
+                if (pos.occupancy[(int)strong] != (pawns | bishops | ours[(int)PieceType::KING])) return false;
+
+                const int corner = (strong == Color::WHITE ? 56 : 0) + (h_file ? 7 : 0);
+                const bool dark = DARK_SQUARES >> corner & 1;
+                if (bishops & (dark ? DARK_SQUARES : ~DARK_SQUARES)) return false;
+                return king_distance(lsb(theirs[(int)PieceType::KING]), corner) <= 1;
+            }
+        }
+
         Term drawish_scale(const Position& pos, const Color strong)
         {
             const auto& ours = pos.pieces[(int)strong];
@@ -63,8 +88,9 @@ namespace chess
                 }
             }
 
+            if (has_wrong_bishop(pos, strong)) return {0, 0};
+
             // Bishops that never meet: each side holds the squares of its color
-            constexpr Bitboard DARK_SQUARES = 0xAA55AA55AA55AA55ULL;
             const Bitboard our_bishops = ours[(int)PieceType::BISHOP];
             const Bitboard their_bishops = theirs[(int)PieceType::BISHOP];
             if (popcount(our_bishops) == 1 && popcount(their_bishops) == 1 &&
