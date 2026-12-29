@@ -42,18 +42,18 @@ namespace chess
         {
             constexpr Bitboard DARK_SQUARES = 0xAA55AA55AA55AA55ULL;
 
-            /// Bishops and pawns on one rook file, but no bishop covers the corner where they
+            /// Pawns on one rook file and maybe bishops, but none that covers the corner where they
             /// promote. A king next to that corner can always step into it: the bishops do not
             /// attack it, and the other king would have to stand next to this one. In the corner
             /// it is never in check, so it is stalemate at worst, and whatever promotes there
             /// is taken. So it is a draw however many bishops and pawns there are.
-            bool has_wrong_bishop(const Position& pos, const Color strong)
+            bool has_dead_rook_pawns(const Position& pos, const Color strong)
             {
                 const auto& ours = pos.pieces[(int)strong];
                 const auto& theirs = pos.pieces[(int)opposite(strong)];
                 const Bitboard pawns = ours[(int)PieceType::PAWN], bishops = ours[(int)PieceType::BISHOP];
                 const bool a_file = pawns && !(pawns & ~FILE_A), h_file = pawns && !(pawns & ~FILE_H);
-                if (!bishops || (!a_file && !h_file) || theirs[(int)PieceType::PAWN]) return false;
+                if ((!a_file && !h_file) || theirs[(int)PieceType::PAWN]) return false;
                 if (pos.occupancy[(int)strong] != (pawns | bishops | ours[(int)PieceType::KING])) return false;
 
                 const int corner = (strong == Color::WHITE ? 56 : 0) + (h_file ? 7 : 0);
@@ -88,7 +88,7 @@ namespace chess
                 }
             }
 
-            if (has_wrong_bishop(pos, strong)) return {0, 0};
+            if (has_dead_rook_pawns(pos, strong)) return {0, 0};
 
             // Bishops that never meet: each side holds the squares of its color
             const Bitboard our_bishops = ours[(int)PieceType::BISHOP];

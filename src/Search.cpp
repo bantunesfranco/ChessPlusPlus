@@ -9,6 +9,7 @@
 
 #include "chess/PieceSquareTables.hpp"
 #include "internal/BoardImpl.hpp"
+#include "internal/EvalWeights.hpp"
 #include "internal/Evaluation.hpp"
 #include "internal/Exchange.hpp"
 #include "internal/Position.hpp"
@@ -364,6 +365,7 @@ private:
     Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool in_check, bool after_null,
                   Move excluded = Move());
     Score quiescence(const Position& pos, Score alpha, Score beta, int ply, bool in_check);
+    Score captured_value(const Position& pos, Move capture) const;
     int move_score(Move move, const Position& pos, Move ttmove, int ply) const;
     int quiet_score(Move move, const Position& pos, int ply) const;
     void reward(Move best, const MoveList& tried, const Position& pos, int depth, int ply);
@@ -516,6 +518,16 @@ void Engine::Impl::store_result(const Position& pos, const Score score, const in
 // Quiescence Search - Handle Tactical Positions
 // ============================================================================
 
+/// At most what the evaluation gives for the piece that is taken, which is not the same as
+/// PIECE_VALUES: a rook in the endgame is worth half as much again
+Score Engine::Impl::captured_value(const Position& pos, const Move capture) const {
+    const PieceType type = captured_type(pos, capture);
+    const Color them = opposite(pos.side_to_move);
+    const internal::Term material = internal::MATERIAL[(int)type];
+    return std::max(material.mg + pst.get_midgame_value(type, capture.to(), them),
+                    material.eg + pst.get_endgame_value(type, capture.to(), them));
+}
+
 Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score beta, const int ply, const bool in_check) {
     pv.clear(ply);
     if (should_abort()) return 0;
@@ -560,7 +572,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
             if (picker.losing()) break;
             // Not even winning the piece for free would be enough
             if (!move.is_promotion() &&
-                stand_pat + PIECE_VALUES[(int)captured_type(pos, move)] + CAPTURE_MARGIN <= alpha)
+                stand_pat + captured_value(pos, move) + CAPTURE_MARGIN <= alpha)
                 continue;
         }
 

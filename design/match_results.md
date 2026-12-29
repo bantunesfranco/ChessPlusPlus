@@ -452,7 +452,13 @@ pawns, Stockfish 0.4 to 0.6, in 2 games of over 80 moves each), and a few pawns 
 positions where nothing can break through. Most of the cost, 55%, is in the middlegame.
 
 **Since then:** a rook pawn with bishops that do not cover its corner now counts as a draw if
-the other king is next to the corner. That can be proven, see `has_wrong_bishop()`, so no match
+the other king is next to the corner. That can be proven, see `has_dead_rook_pawns()`, so no match
 was played. Stockfish does not see it either: in 201 of 600 random positions of this kind it
 gives the stronger side more than 0.6 pawns after 400,000 positions.
+
+**A bug that this brought to light:** the capture search skips captures that cannot make up for
+being far behind, but judged them by the textbook values (rook 5, queen 9 pawns) instead of
+those of the evaluation, which has had a rook at up to 7.4 and a queen at up to 14 pawns since
+it was tuned (v8). So it could overlook that taking a rook or queen saves the game. In one of
+the endgames above it believed that promoting to a rook next to the king wins.
 

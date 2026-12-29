@@ -160,6 +160,7 @@ void test_drawn_endgames() {
     assert(dead_draw("7k/8/6KP/5B2/8/8/8/8 w -"));
     assert(dead_draw("8/7k/5K2/7P/7P/3B4/8/8 b -"));
     assert(dead_draw("k7/8/1K6/P7/8/8/3B4/8 w -"));
+    assert(dead_draw("7k/8/6KP/8/8/8/8/8 w -"));               // not even without the bishop
     assert(white_score("7k/8/6KP/4B3/8/8/8/8 b -") > 300);     // the right bishop
     assert(white_score("7k/8/6KP/5B2/8/8/6P1/8 w -") > 300);   // another pawn
     assert(white_score("8/8/6KP/5B2/8/2k5/8/8 w -") > 300);    // the king is too far away

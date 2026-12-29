@@ -101,6 +101,14 @@ void test_draw_detection() {
     const SearchResult takes = engine.find_best_move(board, {.depth = 4});
     assert(takes.best_move->to_uci() == "d3e2" && takes.score == 0);
 
+    // The king is next to the corner that the bishop does not cover. Black must not believe
+    // that promoting to a rook wins because White is too far behind to bother taking it.
+    for (const char* fen : {"8/8/8/4b2p/6k1/8/8/6K1 b - - 5 4", "7k/8/6KP/5B2/8/8/8/8 w - - 0 1"}) {
+        Engine fresh;
+        board.load_fen(fen);
+        for (int depth = 1; depth <= 14; ++depth) assert(fresh.find_best_move(board, {.depth = depth}).score == 0);
+    }
+
     // The next quiet move draws by the 50-move rule, however big the advantage.
     board.load_fen("7k/8/8/8/8/8/8/KQ6 w - - 99 80");
     assert(engine.find_best_move(board, {.depth = 3}).score == 0);
