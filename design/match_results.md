@@ -414,17 +414,21 @@ Against v18 at 50 ms per move and 32 MB hash: 139 wins, 174 draws, 156 losses, -
 +12), stopped once a gain of 20 Elo was out of reach. The search looks at the next moves
 anyway, so it may know already what the turn is worth. A smaller bonus was not tried.
 
-## v18 against Stockfish 17.1
+## v18 against Stockfish 17.1 and v14
 
-At 2 minutes plus 1 second per side, 64 MB hash, Stockfish limited to its highest UCI_Elo:
+At 2 minutes plus 1 second per side, 64 MB hash, Stockfish limited with UCI_Elo. The openings
+at 2850 are those v14 had.
 
-| Stockfish at | Games | W | D | L | Score |
-|---|---|---|---|---|---|
-| 3190 | 50 | 3 | 18 | 29 | 24.0% |
+| Stockfish at | Games | W | D | L | Score | v14's score |
+|---|---|---|---|---|---|---|
+| 2850 | 20 | 17 | 1 | 2 | 87.5% | 82.5% |
+| 3000 | 50 | 16 | 15 | 19 | 47.0% | 35.0% |
+| 3190 | 50 | 3 | 18 | 29 | 24.0% | not played |
 
-That is about 2990 on Stockfish's scale (2910 to 3070), against 2970 (2890 to 3040) for v14:
-no clear progress, but no clear lack of it either. v14 scored 20% against 3150 and 35% against
-3000. Still to do: 50 games against 3000, where the comparison is direct, and v14 against v18
-with a clock, because the gains between versions were measured one step at a time and two of
-the matches stopped early.
+Together that is about 3009 on Stockfish's scale (2957 to 3061), against 2970 (2890 to 3040) for
+v14. Both do better against 2850 than their results at the other levels suggest, so the scale
+is not even, and versions should be compared at the same levels.
 
+**Directly against v14,** with a clock of 2 s + 20 ms and 32 MB hash, a fixed 500 games: 232
+wins, 123 draws, 145 losses, 58.7%, +61 Elo (+35 to +88). The steps from v14 to v18 add up to
++170, which shows how much matches that stop early exaggerate.
