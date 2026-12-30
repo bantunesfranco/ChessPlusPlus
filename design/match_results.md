@@ -490,3 +490,27 @@ move and 32 MB hash, a fixed number of games each:
 The second correction shows once more that better scores need not mean better play: judged by
 Stockfish's scores in 2524 positions from real games, the evaluation is 1.76 pawns off without
 correction, 1.48 with the pawns and 1.26 with pawns and pieces.
+
+## Candidates for v21
+
+Each against v20 at 50 ms per move and 32 MB hash, a fixed 500 games, both built with Clang.
+That is only enough to throw out what is clearly bad. The limits come from counting, in
+searches of 40 positions from games against Stockfish, how often a decision was right.
+
+| Change | W | D | L | Score | Elo (95% range) | |
+|---|---|---|---|---|---|---|
+| Stop looking when 0.6 pawns plus 0.2 per ply ahead, if the position improves | 173 | 175 | 152 | 52.1% | +15 (-10 to +39) | candidate |
+| Do not skip late quiet moves with a good record | 168 | 175 | 157 | 51.1% | +8 (-17 to +32) | candidate |
+| Bonus for the side to move, 0.12 pawns, 0.08 in the endgame | 164 | 177 | 159 | 50.5% | +3 (-21 to +28) | no |
+| Null move one or two plies less deep from 2 and 4 pawns ahead | 158 | 185 | 157 | 50.1% | +1 (-24 to +25) | no |
+| Skip quiet moves from 0.8 pawns plus 0.4 per ply behind | 157 | 169 | 174 | 48.3% | -12 (-37 to +13) | no |
+| Remember quiet moves as follow-ups to the own move two turns ago as well | 154 | 162 | 184 | 47.0% | -21 (-46 to +4) | no |
+
+**Stopping when far ahead:** v20 asks for 0.8 pawns per ply left, and one ply less if the
+position improves. The count shows that the number of plies hardly matters, but improving does.
+From about a pawn ahead, stopping is wrong in 1 to 2% of the cases if the position improves and
+in 5 to 9% if it does not.
+
+Skipping quiet moves earlier has now failed twice. The two candidates are on the branch
+`v21-candidates` and still have to win a long match against v20 together.
+
