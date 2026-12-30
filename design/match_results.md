@@ -517,3 +517,10 @@ Skipping quiet moves earlier has now failed twice. The two candidates are on the
 **Together they lost the long match** against v20, a fixed 1500 games: 461 wins, 526 draws, 513
 losses, 48.3%, -12 Elo (-26 to +2). So they stay out. The best two of six changes in 500 games
 each look better than they are, because picking the best also picks the luckiest.
+
+## Trying the hash move before generating the others (not kept)
+
+In 56 positions from real games it searches 2.7% more positions per second and reaches depth 11
+in 10% less time in all, because the other moves are sorted later, with fresher history. Against
+v20 at 50 ms per move and 32 MB hash, a fixed 1500 games: 489 wins, 523 draws, 488 losses,
+50.0%, +0 Elo (-14 to +14). No gain, for a more complicated way to pick moves, so it stays out.
