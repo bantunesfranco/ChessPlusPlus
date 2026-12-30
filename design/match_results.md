@@ -512,5 +512,8 @@ From about a pawn ahead, stopping is wrong in 1 to 2% of the cases if the positi
 in 5 to 9% if it does not.
 
 Skipping quiet moves earlier has now failed twice. The two candidates are on the branch
-`v21-candidates` and still have to win a long match against v20 together.
+`v21-candidates`.
 
+**Together they lost the long match** against v20, a fixed 1500 games: 461 wins, 526 draws, 513
+losses, 48.3%, -12 Elo (-26 to +2). So they stay out. The best two of six changes in 500 games
+each look better than they are, because picking the best also picks the luckiest.
