@@ -48,6 +48,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v17 | Weights tuned with Stockfish's scores as the target, instead of the engine's own | v16 | 1000 | 379 | 279 | 342 | 51.8% | +13 (-5 to +31), not proven |
 | v18 | Skips captures that lose more than two pawns | v17 | 154 | 73 | 42 | 39 | 61.0% | +78 (+32 to +127), stopped early |
 | v19 | Judges captures by the evaluation's own values (a bug since v8); knows that the wrong bishop does not win | v18 | 1000 | 348 | 336 | 316 | 51.6% | +11 (-6 to +29), not proven |
+| v20 | Learns during the game how wrong its evaluation is for a pawn structure and which captures work; 5.5% faster | v19 | 1500 | 543 | 488 | 469 | 52.5% | +17 (+3 to +32) |
 
 ## Single features
 
@@ -470,3 +471,22 @@ the endgames above it believed that promoting to a rook next to the king wins.
 
 The fixed version against v18 at 50 ms per move and 32 MB hash, a fixed 1000 games: 348 wins,
 336 draws, 316 losses, +11 Elo (-6 to +29). Kept as v19, since it corrects an error.
+
+## Learning during the game (v20)
+
+**Correction history:** when the search finds that a position is worth more or less than its
+evaluation, it remembers the difference for the pawn structure, by at most 0.8 pawns, and
+corrects other positions with the same pawns. **Capture history:** like the history of quiet
+moves, by piece, target square and what is taken. Both start empty in every game. At 50 ms per
+move and 32 MB hash, a fixed number of games each:
+
+| Change | Against | Games | W | D | L | Score | Elo (95% range) | Kept |
+|---|---|---|---|---|---|---|---|---|
+| Correction by pawns | v19 | 500 | 172 | 173 | 155 | 51.7% | +12 (-13 to +37) | yes |
+| + correction by the pieces left | row above | 500 | 154 | 152 | 194 | 46.0% | -28 (-54 to -3) | no |
+| + capture history | first row | 500 | 174 | 179 | 147 | 52.7% | +19 (-6 to +43) | yes |
+| Both kept ones, 5.5% faster | v19 | 1500 | 543 | 488 | 469 | 52.5% | +17 (+3 to +32) | yes, v20 |
+
+The second correction shows once more that better scores need not mean better play: judged by
+Stockfish's scores in 2524 positions from real games, the evaluation is 1.76 pawns off without
+correction, 1.48 with the pawns and 1.26 with pawns and pieces.

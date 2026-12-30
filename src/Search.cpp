@@ -9,6 +9,7 @@
 
 #include "chess/PieceSquareTables.hpp"
 #include "internal/BoardImpl.hpp"
+#include "internal/CorrectionHistory.hpp"
 #include "internal/EvalWeights.hpp"
 #include "internal/Evaluation.hpp"
 #include "internal/Exchange.hpp"
@@ -46,6 +47,10 @@ constexpr int MAX_HISTORY_SCORE = 16'384;
 
 // A move this much better or worse than average is searched one ply more or less deep
 constexpr int HISTORY_PER_REDUCTION = 8'000;
+
+// How a capture has done moves it by up to two pawns in the value of what it takes, which
+// counts ten times
+constexpr int HISTORY_PER_CAPTURE_POINT = 8;
 
 // Half the width of the score window that a new depth starts with, and the first
 // depth that uses one
@@ -176,6 +181,31 @@ public:
 private:
     static constexpr int SIZE = 12 * 64;
     std::vector<int16_t> scores = std::vector<int16_t>(SIZE * SIZE);
+};
+
+/// How well captures have done: by the piece that takes, where, and what it takes
+class CaptureHistory {
+public:
+    void clear() { scores = {}; }
+
+    /// Older experience counts less
+    void age() {
+        for (auto& piece : scores)
+            for (auto& square : piece)
+                for (int& score : square) score /= 2;
+    }
+
+    void add(const Piece piece, const Square to, const PieceType taken, const int bonus) {
+        int& score = scores[(int)piece][(int)to][(int)taken];
+        score += bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE;
+    }
+
+    [[nodiscard]] int get(const Piece piece, const Square to, const PieceType taken) const {
+        return scores[(int)piece][(int)to][(int)taken];
+    }
+
+private:
+    std::array<std::array<std::array<int, 6>, 64>, 12> scores{};
 };
 
 /// Quiet moves that recently caused a cutoff at the same distance from the root
@@ -324,6 +354,8 @@ public:
     void forget() {
         history = {};
         continuations.clear();
+        captures.clear();
+        corrections.clear();
     }
 
     /// Put moves in the order in which they are searched
@@ -337,6 +369,8 @@ private:
     internal::PawnCache pawns;
     HistoryHeuristic history;
     ContinuationHistory continuations;
+    CaptureHistory captures;
+    internal::CorrectionHistory corrections;
     KillerMoves killers;
     PrincipalVariation pv;
     std::vector<Hash> path;      // hashes of the game so far and the line being searched
@@ -370,6 +404,7 @@ private:
     int move_score(Move move, const Position& pos, Move ttmove, int ply) const;
     int quiet_score(Move move, const Position& pos, int ply) const;
     void reward(Move best, const MoveList& tried, const Position& pos, int depth, int ply);
+    void reward_captures(Move best, const MoveList& tried, const Position& pos, int depth);
     static std::optional<Score> usable_score(const TTEntry& entry, int depth, Score alpha, Score beta, int ply);
     void store_result(const Position& pos, Score score, int depth, Score alpha, Score beta, int ply, Move best_move);
 };
@@ -426,8 +461,10 @@ int Engine::Impl::move_score(const Move move, const Position& pos, const Move tt
         int score = TACTICAL_SCORE;
         if (move.is_capture()) {
             const PieceType victim = captured_type(pos, move);
-            const PieceType attacker = get_piece_type(internal::piece_at(pos, move.from()));
-            score += PIECE_VALUES[(int)victim] * 10 - PIECE_VALUES[(int)attacker];
+            const Piece piece = internal::piece_at(pos, move.from());
+            const PieceType attacker = get_piece_type(piece);
+            score += PIECE_VALUES[(int)victim] * 10 - PIECE_VALUES[(int)attacker] +
+                     captures.get(piece, move.to(), victim) / HISTORY_PER_CAPTURE_POINT;
             // Taking something at least as valuable can never lose material
             if (PIECE_VALUES[(int)attacker] > PIECE_VALUES[(int)victim] && internal::exchange_score(pos, move) < 0)
                 score += LOSING_SCORE - TACTICAL_SCORE;
@@ -460,6 +497,16 @@ void Engine::Impl::reward(const Move best, const MoveList& tried, const Position
         if (ply >= 2) continuations.add(line[ply - 2].played, index, amount);
     };
     add(best, bonus);
+    for (const Move move : tried) add(move, -bonus);
+}
+
+/// The best move was good enough, while the captures tried before it were not
+void Engine::Impl::reward_captures(const Move best, const MoveList& tried, const Position& pos, const int depth) {
+    const int bonus = std::min(16 * depth * depth, 1200);
+    const auto add = [&](const Move move, const int amount) {
+        captures.add(internal::piece_at(pos, move.from()), move.to(), captured_type(pos, move), amount);
+    };
+    if (best.is_capture()) add(best, bonus);
     for (const Move move : tried) add(move, -bonus);
 }
 
@@ -558,7 +605,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
         internal::generate_pseudo_legal_moves(pos, moves);
     } else {
         // Stand-pat: the side to move can usually do at least as well as doing nothing
-        best_score = static_evaluation(pos);
+        best_score = corrections.correct(pos, static_evaluation(pos));
         stand_pat = best_score;
         if (best_score >= beta) return best_score;
         alpha = std::max(alpha, best_score);
@@ -646,7 +693,8 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     }
 
     const bool selective = config.use_selective_search && !open_window && !in_check && !is_mate(beta);
-    const Score static_score = in_check ? 0 : static_evaluation(pos);
+    const Score evaluation = in_check ? 0 : static_evaluation(pos);
+    const Score static_score = in_check ? 0 : corrections.correct(pos, evaluation);
 
     // Is this side better off than before its last move? Then its good moves are more
     // likely to work, and it deserves a closer look.
@@ -699,7 +747,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     Score best_score = -INFINITE_SCORE;
     Move best_move;
     int move_number = 0;
-    MoveList tried;  // quiet moves that were not good enough
+    MoveList tried, tried_captures;  // moves that were not good enough
 
     while (const std::optional<Move> picked = picker.next()) {
         const Move move = *picked;
@@ -755,15 +803,25 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
                 killers.store(ply, move);
                 reward(move, tried, pos, depth, ply);
             }
+            reward_captures(move, tried_captures, pos, depth);
             break;
         }
         if (quiet) tried.add(move);
+        else if (move.is_capture()) tried_captures.add(move);
     }
     if (move_number == 0) {
         if (excluded != Move()) return alpha;  // it is the only move
         return in_check ? -(CHECKMATE - ply) : STALEMATE;
     }
     if (excluded != Move()) return best_score;  // says nothing about the whole position
+
+    // Learn from the difference to the evaluation, but only where it was the position that was
+    // misjudged and not a piece that hangs, and where a bound really contradicts it
+    const bool tactical = best_move.is_capture() || best_move.is_promotion();
+    const bool says_nothing = (best_score >= beta && best_score <= static_score) ||
+                              (best_score <= original_alpha && best_score >= static_score);
+    if (config.use_selective_search && !in_check && !tactical && !says_nothing && !is_mate(best_score))
+        corrections.learn(pos, evaluation, best_score, depth);
 
     store_result(pos, best_score, depth, original_alpha, beta, ply, best_move);
     return best_score;
@@ -789,7 +847,8 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
     for (size_t i = 0; i < scored.size() && best_score < beta; ++i) {
         Position next = root;
         internal::apply_move(next, scored[i].move);
-        line[0].played = ContinuationHistory::index(internal::piece_at(root, scored[i].move.from()), scored[i].move.to());
+        const Piece moved = internal::piece_at(root, scored[i].move.from());
+        line[0].played = ContinuationHistory::index(moved, scored[i].move.to());
         const bool gives_check = internal::is_in_check(next, next.side_to_move);
         const uint64_t nodes_before = nodes;
         Score score;
@@ -842,12 +901,15 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
     ttable.new_search();
     history.age();
     continuations.age();
+    captures.age();
     killers = {};
     path.clear();
     for (const auto& entry : game.history) path.push_back(entry.before.zobrist_hash);
     root_index = path.size();
     path.push_back(root.zobrist_hash);
-    line[0].static_score = internal::is_in_check(root, root.side_to_move) ? -INFINITE_SCORE : static_evaluation(root);
+    line[0].static_score = internal::is_in_check(root, root.side_to_move)
+                               ? -INFINITE_SCORE
+                               : corrections.correct(root, static_evaluation(root));
     nodes = 0;
     aborted = false;
     deadline.reset();

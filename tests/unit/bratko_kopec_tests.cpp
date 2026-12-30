@@ -52,7 +52,7 @@ const std::vector<TestPosition> POSITIONS = {
 // of the machine. This is no measure of full strength: with more time the engine
 // solves more. Raise MIN_SOLVED when the engine improves. When a change makes the same
 // depth much cheaper, raise DEPTH to one that takes about as long as before.
-constexpr int DEPTH = 8;
+constexpr int DEPTH = 10;
 constexpr int MIN_SOLVED = 12;
 
 Board load(const TestPosition& position) {
