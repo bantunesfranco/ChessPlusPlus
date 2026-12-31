@@ -537,3 +537,17 @@ openings as v18. v20 is built with Clang, v18 was with GCC, which is about 10% o
 
 Together that is about 3054 on Stockfish's scale (2996 to 3111), against 2984 (2926 to 3042) for v18 at
 the same two levels.
+
+**Where v20 loses ground,** analysed like v14 and v18, over 5622 moves:
+
+| Same 100 openings and opponents | v18 | v20 |
+|---|---|---|
+| Mistakes of a pawn or more | 50 | 45 |
+| Mistakes of two pawns or more | 7 | 2 |
+| Games with at least one | 39 | 31 |
+| Not corrected with 20 seconds to think | 29 | 30 |
+
+v20 plays Stockfish's choice in 52% of its moves and loses 0.08 pawns per move on average; 52% of
+that is in the middlegame. Of its 28 big middlegame mistakes, 16 lose material within seven
+moves, and 13 of those stay wrong with 20 seconds. So what is left in the middlegame is mostly
+short-range tactics that more time does not bring to light.
