@@ -29,7 +29,7 @@ namespace chess::internal {
                     file += c - '0';
                 } else {
                     const size_t piece = PIECE_CHARS.find(c);
-                    if (piece == std::string_view::npos) fail(std::string("unknown piece '") + c + "'");
+                    if (piece == std::string_view::npos) fail("unknown piece " + std::string(1, c));
                     if (file >= 8) fail("board needs 8 ranks of 8 squares");
                     put_piece(pos, (Piece)piece, make_square(file, rank));
                     ++file;

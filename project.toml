@@ -16,7 +16,8 @@ opt            = "max"
 debug_info     = false
 asserts        = false
 lto            = true   # 5% faster with Clang, no difference with GCC
-flags.public.gcc_like = ["-march=native"]   # binaries only run on CPUs like the build machine's
+flags.public.gcc_like = ["-march=native", "-flto=auto"]   # binaries only run on CPUs like the build machine's
+link_flags.gcc_like   = ["-flto=auto"]   # on all cores, or GCC warns that it uses only one
 
 [lib.chess-engine]
 sources        = ["src/**/*.cpp"]
