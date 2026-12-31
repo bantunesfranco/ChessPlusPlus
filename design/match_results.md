@@ -524,3 +524,16 @@ In 56 positions from real games it searches 2.7% more positions per second and r
 in 10% less time in all, because the other moves are sorted later, with fresher history. Against
 v20 at 50 ms per move and 32 MB hash, a fixed 1500 games: 489 wins, 523 draws, 488 losses,
 50.0%, +0 Elo (-14 to +14). No gain, for a more complicated way to pick moves, so it stays out.
+
+## v20 against Stockfish 17.1
+
+At 2 minutes plus 1 second per side, 64 MB hash, Stockfish limited with UCI_Elo, with the same
+openings as v18. v20 is built with Clang, v18 was with GCC, which is about 10% of speed.
+
+| Stockfish at | Games | W | D | L | Score | v18's score |
+|---|---|---|---|---|---|---|
+| 3000 | 50 | 25 | 8 | 17 | 58.0% | 47.0% |
+| 3190 | 50 | 4 | 23 | 23 | 31.0% | 24.0% |
+
+Together that is about 3054 on Stockfish's scale (2996 to 3111), against 2984 (2926 to 3042) for v18 at
+the same two levels.
