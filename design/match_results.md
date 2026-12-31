@@ -50,6 +50,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v19 | Judges captures by the evaluation's own values (a bug since v8); knows that the wrong bishop does not win | v18 | 1000 | 348 | 336 | 316 | 51.6% | +11 (-6 to +29), not proven |
 | v20 | Learns during the game how wrong its evaluation is for a pawn structure and which captures work; 5.5% faster | v19 | 1500 | 543 | 488 | 469 | 52.5% | +17 (+3 to +32) |
 | v21 | 20% faster; the capture search no longer reads a leftover note about an unrelated move | v20 | 1000 | 403 | 332 | 265 | 56.9% | +48 (+31 to +66) |
+| v22 | Uses remembered search scores as estimates, corrects its evaluation by the pieces too, searches less where one reply should refute | v21 | 1000 | 406 | 329 | 265 | 57.0% | +49 (+32 to +67) |
 
 ## Single features
 
@@ -574,3 +575,51 @@ draws, 265 losses, 56.9%, +48 Elo (+31 to +66). That is more than the 10 to 15 E
 the speed. Checked afterwards: v20 was the right one, and both used the same time per move. How much
 comes from the speed and how much from the fix was not measured, and with more time per move the
 gain is probably smaller.
+
+**v21 against Stockfish 17.1**, with the same openings, time (2 minutes + 1 second) and hash (64 MB)
+as v20, 50 games per level:
+
+| Stockfish level | v20 | v21 |
+|---|---|---|
+| 3000 | 25 wins, 8 draws, 17 losses, 58% | 24 wins, 9 draws, 17 losses, 57% |
+| 3190 | 4 wins, 23 draws, 23 losses, 31% | 5 wins, 18 draws, 27 losses, 28% |
+| Together | about 3054 (2996 to 3111) | about 3039 (2979 to 3098) |
+
+So the gain of the fast games does not show here. 100 games are too few to rule out one of 20 or 30
+Elo, but more speed helps less in slow games.
+
+## Three search ideas from Stockfish (v22)
+
+- **Remembered scores:** if an earlier search of the position says that the evaluation is too high
+  or too low, its score is the estimate for passing, for stopping when far ahead, and for the
+  capture search.
+- **Correction by pieces:** the evaluation is corrected by what was learned about the pieces of
+  either side, not only about the pawn structure. The three share the error, so that together
+  they do not correct too much.
+- **Expected refutation:** where one good reply is expected to refute a position, late quiet moves
+  are searched one ply less deeply.
+
+All against v21 with 32 MB hash and a fixed number of games:
+
+| Version | Time per move | Games | Wins | Draws | Losses | Score | Elo |
+|---|---|---|---|---|---|---|---|
+| Remembered scores | 50 ms | 1000 | 366 | 341 | 293 | 53.6% | +25 (+8 to +43) |
+| Correction by pieces | 50 ms | 1000 | 343 | 359 | 298 | 52.2% | +16 (-2 to +33) |
+| Expected refutation | 50 ms | 1000 | 348 | 354 | 298 | 52.5% | +17 (+0 to +35) |
+| All three | 50 ms | 1000 | 406 | 329 | 265 | 57.0% | +49 (+32 to +67) |
+| All three, other openings | 200 ms | 500 | 178 | 213 | 109 | 56.9% | +48 (+25 to +72) |
+
+So the gain is the same with four times as much time per move.
+
+## Ideas pinned for later
+
+From what Stockfish does and this engine does not, noted after v21. Test each on its own at 50 ms
+per move, then together, then at 200 ms.
+
+1. **Reduce late captures:** search captures that come late less deeply, as is done for quiet
+   moves. Earlier attempts to skip or reduce losing captures were mixed, see above.
+2. **ProbCut:** if a capture already wins clearly in a shallow search, stop there.
+3. **Finer extensions:** search two plies deeper if one move is by far the only good one, and
+   less deep if it clearly is not. Could help with tactics that are seen too late.
+4. **Tune the three ideas tried after v21** (remembered scores, correction by pieces, expected
+   refutation), for example reduce by two plies instead of one where a refutation is expected.

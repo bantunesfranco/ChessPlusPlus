@@ -19,17 +19,19 @@ namespace chess::internal {
         /// The evaluation, moved by what was learned. 0 is left alone: it is a known draw.
         [[nodiscard]] Score correct(const Position& pos, const Score evaluation) const {
             if (evaluation == 0) return 0;
-            return evaluation + corrections[index(pos)] / PRECISION;
+            return evaluation + total(entries(pos)) / PRECISION;
         }
 
         /// A search of this depth found the score of a position that was evaluated like this
         void learn(const Position& pos, const Score evaluation, const Score found, const int depth) {
-            int& correction = corrections[index(pos)];
+            const Entries found_in = entries(pos);
             // A moving average, in which deeper searches count more
             const int weight = std::min(depth + 1, MAX_WEIGHT);
             const int error = std::clamp(found - evaluation, -4 * MAX_CORRECTION, 4 * MAX_CORRECTION) * PRECISION;
-            correction += (error - correction) * weight / WEIGHT_SCALE;
-            correction = std::clamp(correction, -MAX_CORRECTION * PRECISION, MAX_CORRECTION * PRECISION);
+            // They share what is left to explain, so that together they do not correct too much
+            const int change = (error - total(found_in)) * weight / WEIGHT_SCALE;
+            for (const size_t entry : found_in)
+                corrections[entry] = std::clamp(corrections[entry] + change, -LIMIT, LIMIT);
         }
 
         void clear() { std::ranges::fill(corrections, 0); }
@@ -38,16 +40,39 @@ namespace chess::internal {
         static constexpr int PRECISION = 256;
         static constexpr int MAX_WEIGHT = 16;
         static constexpr int WEIGHT_SCALE = 256;
-        static constexpr size_t SIZE = 1 << 14;  // pawn structures for each side to move
+        static constexpr int LIMIT = MAX_CORRECTION * PRECISION;
+        static constexpr size_t SIZE = 1 << 14;  // of each table, for each side to move
 
-        static size_t index(const Position& pos) {
+        /// Places for the pawn structure and for the pieces of either side
+        using Entries = std::array<size_t, 3>;
+
+        static Entries entries(const Position& pos) {
+            return {pawns(pos), 2 * SIZE + pieces(pos, Color::WHITE), 4 * SIZE + pieces(pos, Color::BLACK)};
+        }
+
+        [[nodiscard]] int total(const Entries& entries) const {
+            int sum = 0;
+            for (const size_t entry : entries) sum += corrections[entry];
+            return std::clamp(sum, -LIMIT, LIMIT);
+        }
+
+        static size_t pieces(const Position& pos, const Color color) {
+            Hash mixed = 0;
+            for (int type = (int)PieceType::KNIGHT; type <= (int)PieceType::KING; ++type) {
+                mixed = (mixed ^ pos.pieces[(int)color][type]) * 0x9E3779B97F4A7C15ULL;
+                mixed ^= mixed >> 32;
+            }
+            return (mixed * 0xD6E8FEB86659FD93ULL >> 50) * 2 + (size_t)pos.side_to_move;
+        }
+
+        static size_t pawns(const Position& pos) {
             const Hash white = pos.pieces[0][(int)PieceType::PAWN] * 0x9E3779B97F4A7C15ULL;
             const Hash black = pos.pieces[1][(int)PieceType::PAWN] * 0xC2B2AE3D27D4EB4FULL;
             const Hash mixed = (white ^ (black >> 7) ^ (black << 57)) * 0xD6E8FEB86659FD93ULL;
             return (mixed >> 50) * 2 + (size_t)pos.side_to_move;
         }
 
-        std::vector<int> corrections = std::vector<int>(SIZE * 2);
+        std::vector<int> corrections = std::vector<int>(3 * SIZE * 2);
     };
 
 }  // namespace chess::internal

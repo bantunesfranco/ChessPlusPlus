@@ -264,6 +264,16 @@ Score score_from_tt(const Score score, const int ply) {
     return score > 0 ? score - ply : score + ply;
 }
 
+/// What to expect from a position: its evaluation, or the score of an earlier search where
+/// that says that the evaluation is too high or too low
+Score better_estimate(const Score evaluation, const std::optional<TTEntry>& entry, const int ply) {
+    if (!entry) return evaluation;
+    const Score score = score_from_tt(entry->score, ply);
+    if (is_mate(score)) return evaluation;
+    const Bound telling = score > evaluation ? Bound::LOWER : Bound::UPPER;
+    return entry->bound == Bound::EXACT || entry->bound == telling ? score : evaluation;
+}
+
 /// Decides after every completed depth whether the search has done enough, when it was
 /// given a target time
 class TimeManager {
@@ -400,10 +410,11 @@ private:
     bool is_repetition(const Position& pos) const;
     bool search_root(const Position& root, int depth, Score alpha, Score beta, bool score_all_moves,
                      std::vector<RootMove>& root_moves);
+    /// expect_cut: one good move is expected to refute this position, see negamax
     Score search_child(const Position& next, int depth, Score alpha, Score beta, int ply, bool in_check,
-                       bool after_null = false);
-    Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool in_check, bool after_null,
-                  Move excluded = Move());
+                       bool expect_cut, bool after_null = false);
+    Score negamax(const Position& pos, int depth, Score alpha, Score beta, int ply, bool in_check, bool expect_cut,
+                  bool after_null, Move excluded = Move());
     Score quiescence(const Position& pos, Score alpha, Score beta, int ply, bool in_check);
     Score captured_value(const Position& pos, Move capture) const;
     /// What followed well on the last two moves, looked up once for all quiet moves
@@ -620,8 +631,10 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
 
     line[ply].played = ContinuationHistory::NONE;  // not kept track of here
     Move ttmove;
+    std::optional<TTEntry> entry;
     if (config.use_transposition_table) {
-        if (const std::optional<TTEntry> entry = ttable.lookup(pos.zobrist_hash)) {
+        entry = ttable.lookup(pos.zobrist_hash);
+        if (entry) {
             if (const auto score = usable_score(*entry, 0, alpha, beta, ply)) return *score;
             ttmove = entry->best_move;
         }
@@ -641,7 +654,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
         internal::generate_pseudo_legal_moves(pos, moves);
     } else {
         // Stand-pat: the side to move can usually do at least as well as doing nothing
-        best_score = corrections.correct(pos, static_evaluation(pos));
+        best_score = better_estimate(corrections.correct(pos, static_evaluation(pos)), entry, ply);
         stand_pat = best_score;
         if (best_score >= beta) return best_score;
         alpha = std::max(alpha, best_score);
@@ -689,15 +702,16 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
 /// Score of the position after a move, from the perspective of the side that played it.
 /// in_check says whether the move gives check.
 Score Engine::Impl::search_child(const Position& next, const int depth, const Score alpha, const Score beta,
-                                 const int ply, const bool in_check, const bool after_null) {
+                                 const int ply, const bool in_check, const bool expect_cut,
+                                 const bool after_null) {
     path.push_back(next.zobrist_hash);
-    const Score score = -negamax(next, depth, -beta, -alpha, ply + 1, in_check, after_null);
+    const Score score = -negamax(next, depth, -beta, -alpha, ply + 1, in_check, expect_cut, after_null);
     path.pop_back();
     return score;
 }
 
 Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const Score beta, const int ply,
-                            const bool in_check, const bool after_null, const Move excluded) {
+                            const bool in_check, const bool expect_cut, const bool after_null, const Move excluded) {
     pv.clear(ply);
     if (should_abort()) return 0;
     if (is_repetition(pos) || internal::is_insufficient_material(pos)) return 0;
@@ -738,17 +752,18 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     const bool improving = !in_check && ply >= 2 && static_score > line[ply - 2].static_score;
 
     // So far ahead that the opponent will not allow this position
-    if (selective && depth <= MAX_PRUNING_DEPTH && static_score - PRUNING_MARGIN * (depth - improving) >= beta)
-        return static_score;
+    const Score estimate = in_check ? 0 : better_estimate(static_score, entry, ply);
+    if (selective && depth <= MAX_PRUNING_DEPTH && estimate - PRUNING_MARGIN * (depth - improving) >= beta)
+        return estimate;
 
     // Null move: if the position is still too good for the opponent to allow after
     // passing, it would be with a real move as well.
-    if (selective && !after_null && depth >= MIN_SELECTIVE_DEPTH && has_pieces(pos, us) && static_score >= beta) {
+    if (selective && !after_null && depth >= MIN_SELECTIVE_DEPTH && has_pieces(pos, us) && estimate >= beta) {
         Position next = pos;
         internal::apply_null_move(next);
         line[ply].played = ContinuationHistory::NONE;
         const int reduction = 3 + depth / 6;
-        const Score score = search_child(next, depth - 1 - reduction, beta - 1, beta, ply, false, true);
+        const Score score = search_child(next, depth - 1 - reduction, beta - 1, beta, ply, false, false, true);
         if (aborted) return 0;
         if (score >= beta) return is_mate(score) ? beta : score;  // a mate after passing proves nothing
     }
@@ -764,7 +779,8 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         const Score known = score_from_tt(entry->score, ply);
         if (!is_mate(known)) {
             const Score close = known - 2 * depth;
-            const Score others = negamax(pos, (depth - 1) / 2, close - 1, close, ply, in_check, true, ttmove);
+            const Score others =
+                negamax(pos, (depth - 1) / 2, close - 1, close, ply, in_check, expect_cut, true, ttmove);
             if (aborted) return 0;
             pv.clear(ply);  // of what that search left there
             if (others < close) extension = 1;
@@ -833,20 +849,23 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
 
         Score score;
         if (move_number == 1) {
-            score = search_child(next, depth - 1 + (move == ttmove ? extension : 0), alpha, beta, ply, gives_check);
+            // If this move refutes the position, all replies to it have to fail, and the other way round
+            score = search_child(next, depth - 1 + (move == ttmove ? extension : 0), alpha, beta, ply, gives_check,
+                                 !open_window && !expect_cut);
         } else {
             // Expect the first move to be best: check cheaply that this one is no
             // better, and search it properly only if it is.
             int reduction = 0;
             if (reduce_late_moves && quiet && move_number > 3 && !killers.is_killer(ply, move) && !gives_check)
-                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window - improving
+                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window - improving + expect_cut
                                            - quiet_score(move, pos, follow_ups(ply)) / HISTORY_PER_REDUCTION,
                                        0, depth - 2);
 
-            score = search_child(next, depth - 1 - reduction, alpha, alpha + 1, ply, gives_check);
+            score = search_child(next, depth - 1 - reduction, alpha, alpha + 1, ply, gives_check, true);
             if (score > alpha && reduction > 0)
-                score = search_child(next, depth - 1, alpha, alpha + 1, ply, gives_check);
-            if (score > alpha && score < beta) score = search_child(next, depth - 1, alpha, beta, ply, gives_check);
+                score = search_child(next, depth - 1, alpha, alpha + 1, ply, gives_check, !expect_cut);
+            if (score > alpha && score < beta)
+                score = search_child(next, depth - 1, alpha, beta, ply, gives_check, false);
         }
         if (aborted) return 0;
 
@@ -913,10 +932,11 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
         const uint64_t nodes_before = nodes;
         Score score;
         if (i == 0 || score_all_moves) {
-            score = search_child(next, depth - 1, alpha, beta, 0, gives_check);
+            score = search_child(next, depth - 1, alpha, beta, 0, gives_check, false);
         } else {
-            score = search_child(next, depth - 1, alpha, alpha + 1, 0, gives_check);
-            if (score > alpha && score < beta) score = search_child(next, depth - 1, alpha, beta, 0, gives_check);
+            score = search_child(next, depth - 1, alpha, alpha + 1, 0, gives_check, true);
+            if (score > alpha && score < beta)
+                score = search_child(next, depth - 1, alpha, beta, 0, gives_check, false);
         }
         scored[i].nodes += nodes - nodes_before;
         if (aborted) break;

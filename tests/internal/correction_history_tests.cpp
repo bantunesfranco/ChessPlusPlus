@@ -19,9 +19,10 @@ int main() {
     // Too optimistic by half a pawn, time and again
     for (int i = 0; i < 200; ++i) history.learn(closed, 100, 50, 8);
     assert(std::abs(history.correct(closed, 100) - 50) <= 2);
-    assert(history.correct(rook_moved, 300) < 260);       // the same pawns
+    // The same pawns, or the same pieces: some of it applies there as well
+    assert(history.correct(rook_moved, 300) < 280 && history.correct(rook_moved, 300) > 255);
     assert(history.correct(black_to_move, 100) == 100);   // is a matter of its own
-    assert(history.correct(open, 100) == 100);            // other pawns
+    assert(history.correct(open, 100) < 80 && history.correct(open, 100) > 55);
     assert(history.correct(closed, 0) == 0);              // a known draw stays one
 
     // One surprise does not change much, a deep search changes more than a shallow one
