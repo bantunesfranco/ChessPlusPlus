@@ -49,6 +49,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v18 | Skips captures that lose more than two pawns | v17 | 154 | 73 | 42 | 39 | 61.0% | +78 (+32 to +127), stopped early |
 | v19 | Judges captures by the evaluation's own values (a bug since v8); knows that the wrong bishop does not win | v18 | 1000 | 348 | 336 | 316 | 51.6% | +11 (-6 to +29), not proven |
 | v20 | Learns during the game how wrong its evaluation is for a pawn structure and which captures work; 5.5% faster | v19 | 1500 | 543 | 488 | 469 | 52.5% | +17 (+3 to +32) |
+| v21 | 20% faster; the capture search no longer reads a leftover note about an unrelated move | v20 | 1000 | 403 | 332 | 265 | 56.9% | +48 (+31 to +66) |
 
 ## Single features
 
@@ -566,3 +567,10 @@ piece itself are tried early, never skipped and never reduced. On 34 positions w
 tactics, 13 big mistakes instead of 18 at 3.5 seconds each, for 16% more time to the same depth.
 Against v20 at 50 ms per move and 32 MB hash, a fixed 1500 games: 464 wins, 509 draws, 527 losses,
 47.9%, -15 Elo (-29 to -0). Finding more of the hard tactics does not make up for the lost depth.
+
+**v21, faster and with a small fix:** the changes in `performance_notes.md` after v20, together
+20% faster, against v20 at 50 ms per move and 32 MB hash, a fixed 1000 games: 403 wins, 332
+draws, 265 losses, 56.9%, +48 Elo (+31 to +66). That is more than the 10 to 15 Elo expected from
+the speed. Checked afterwards: v20 was the right one, and both used the same time per move. How much
+comes from the speed and how much from the fix was not measured, and with more time per move the
+gain is probably smaller.
