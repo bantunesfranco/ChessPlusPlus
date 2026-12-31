@@ -628,12 +628,63 @@ Against v22 with 32 MB hash and a fixed number of games:
 
 Reaching a depth sooner did not make either of them play better.
 
-## Ideas pinned for later
+## Finer extensions and stronger reductions (partly kept, not proven)
 
-From what Stockfish does and this engine does not, noted after v21. Test each on its own at 50 ms
-per move, then together, then at 200 ms.
+- **Deeper:** two plies more instead of one if all other moves are at least 20 points worse than
+  what already counts as clearly worse. 26% more time to the same depth.
+- **Shallower:** one ply less for the best known move if others are about as good, and either its
+  known score is already good enough or a refutation is expected. 20% less time.
+- **Stronger refutation:** late quiet moves are searched two plies less deeply instead of one where
+  a refutation is expected. 9% less time.
 
-1. **Finer extensions:** search two plies deeper if one move is by far the only good one, and
-   less deep if it clearly is not. Could help with tactics that are seen too late.
-2. **Tune the three ideas tried after v21** (remembered scores, correction by pieces, expected
-   refutation), for example reduce by two plies instead of one where a refutation is expected.
+Against v22 at 50 ms per move with 32 MB hash, a fixed 1000 games each, all with the same openings:
+
+| Version | Wins | Draws | Losses | Score | Elo |
+|---|---|---|---|---|---|
+| Deeper | 324 | 357 | 319 | 50.2% | +2 (-16 to +19) |
+| Shallower | 326 | 370 | 304 | 51.1% | +8 (-9 to +25) |
+| Stronger refutation | 344 | 340 | 316 | 51.4% | +10 (-8 to +27) |
+| Deeper and shallower | 317 | 375 | 308 | 50.4% | +3 (-14 to +20) |
+
+Then in combination, again 1000 games each, with other openings:
+
+| Version | Wins | Draws | Losses | Score | Elo |
+|---|---|---|---|---|---|
+| Shallower and stronger refutation | 326 | 367 | 307 | 50.9% | +7 (-11 to +24) |
+| All three | 317 | 360 | 323 | 49.7% | -2 (-19 to +15) |
+
+Shallower and stronger refutation are in the main version: ahead in all three matches, though none
+of them proves it. Deeper is left out.
+
+On the 34 positions with missed tactics, v22 makes 16 big mistakes at 3.5 seconds each, these make
+15, 16 and 17.
+
+## Move ordering, checks and a rule for endgames (none kept)
+
+**Move ordering is good:** in positions that are refuted, the first move searched is the refutation
+in 91.7% of cases at depth 11 and 92.5% at depth 14; without a move from an earlier search 81 to 87%
+at depths 3 to 6.
+
+**Checks:** a position in check is searched one ply deeper. Without that, the same depth takes only
+41% of the time (depth 12). Two versions in between, against the main version (v22 with shallower
+and stronger refutation) at 50 ms per move, 1000 games:
+
+- **Mix:** the extra ply only with a single way out of check, or two or three if the check does not
+  lose material. 58% of the time.
+- **Mix and deeper:** also two plies more if one move is by far the only good one.
+
+**One pawn more in endgames:** judged by Stockfish in 2110 endgames of games against it, won ones
+included, a lead is real except with the same pieces on both sides and one pawn more: 16% of it with
+one minor piece each, 47% with more pieces. Halving it there (a quarter left with one minor piece and
+up to two pawns) brought the scores closer to Stockfish's, 10.3% instead of 12.0% typical error in
+winning chances, and lost clearly. Such endgames are drawn with perfect play, but not in practice,
+and the engine fought less for a pawn.
+
+| Version | Games | Wins | Draws | Losses | Score | Elo |
+|---|---|---|---|---|---|---|
+| Mix | 1000 | 324 | 366 | 310 | 50.7% | +5 (-12 to +22) |
+| Mix and deeper | 1000 | 319 | 362 | 319 | 50.0% | 0 (-17 to +17) |
+| One pawn more counts less | 502, stopped | 125 | 176 | 201 | 42.4% | -53 (-78 to -29) |
+
+**Where v21 loses ground,** analysed like v20: 43 mistakes of a pawn or more in 100 games (v20 45), 28
+of them not corrected with 20 seconds to think (30), 57% of the cost in the middlegame (52%).
