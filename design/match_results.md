@@ -611,15 +611,29 @@ All against v21 with 32 MB hash and a fixed number of games:
 
 So the gain is the same with four times as much time per move.
 
+## Reducing late captures and ProbCut (not kept)
+
+- **Late captures:** from the fourth move on, captures were searched less deeply as well, by one ply
+  less than quiet moves and depending on how they had done before. 13% less time to the same depth.
+- **ProbCut:** from depth 5 on, if a capture that wins enough comes out 1.8 pawns better than needed
+  in a search three plies less deep, stop there. 9% less time to the same depth.
+
+Against v22 with 32 MB hash and a fixed number of games:
+
+| Version | Time per move | Games | Wins | Draws | Losses | Score | Elo |
+|---|---|---|---|---|---|---|---|
+| Late captures | 50 ms | 1000 | 333 | 320 | 347 | 49.3% | -5 (-23 to +13) |
+| ProbCut | 50 ms | 1000 | 320 | 359 | 321 | 50.0% | 0 (-18 to +17) |
+| ProbCut, other openings | 200 ms | 500 | 150 | 205 | 145 | 50.5% | +3 (-20 to +27) |
+
+Reaching a depth sooner did not make either of them play better.
+
 ## Ideas pinned for later
 
 From what Stockfish does and this engine does not, noted after v21. Test each on its own at 50 ms
 per move, then together, then at 200 ms.
 
-1. **Reduce late captures:** search captures that come late less deeply, as is done for quiet
-   moves. Earlier attempts to skip or reduce losing captures were mixed, see above.
-2. **ProbCut:** if a capture already wins clearly in a shallow search, stop there.
-3. **Finer extensions:** search two plies deeper if one move is by far the only good one, and
+1. **Finer extensions:** search two plies deeper if one move is by far the only good one, and
    less deep if it clearly is not. Could help with tactics that are seen too late.
-4. **Tune the three ideas tried after v21** (remembered scores, correction by pieces, expected
+2. **Tune the three ideas tried after v21** (remembered scores, correction by pieces, expected
    refutation), for example reduce by two plies instead of one where a refutation is expected.
