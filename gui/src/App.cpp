@@ -60,6 +60,7 @@ void App::choose_player(const Color color, const int engine_index) {
     Player& chosen = player(color);
     chosen.engine_index = engine_index;
     chosen.engine = engine_index < 0 ? nullptr : std::make_unique<UciEngine>(engines[engine_index].string());
+    chosen.elo.reset();
     message.clear();
 }
 
@@ -366,6 +367,23 @@ std::string App::engine_name(const int index) const {
     return "Current (" + path.parent_path().parent_path().filename().string() + ")";
 }
 
+void App::draw_strength(const Color color) {
+    Player& limited = player(color);
+    const std::optional<EloRange> range = limited.engine ? limited.engine->elo_range() : std::nullopt;
+    if (!range) return;
+
+    // One step past the strongest level stands for no limit
+    const int unlimited = range->max + 1;
+    int elo = limited.elo.value_or(unlimited);
+    const std::string label = std::format("{} Elo", color_name(color));
+    if (ImGui::SliderInt(label.c_str(), &elo, range->min, unlimited, elo == unlimited ? "full strength" : "%d",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+        limited.elo = elo == unlimited ? std::nullopt : std::optional(elo);
+        limited.engine->limit_elo(limited.elo);
+    }
+    ImGui::SetItemTooltip("From the engine's next move on. All the way to the right is full strength.");
+}
+
 void App::draw_players() {
     ImGui::SeparatorText("Players");
     for (const Color color : {Color::WHITE, Color::BLACK}) {
@@ -379,6 +397,7 @@ void App::draw_players() {
             }
             ImGui::EndCombo();
         }
+        draw_strength(color);
     }
     ImGui::SliderInt("Thinking time", &think_ms, 10, 10000, "%d ms", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderInt("Slowest pace", &pause_ms, 0, 3000, "%d ms", ImGuiSliderFlags_AlwaysClamp);

@@ -30,6 +30,7 @@ private:
     struct Player {
         int engine_index = -1;  // -1 is a human
         std::unique_ptr<UciEngine> engine;
+        std::optional<int> elo; // strength the engine is limited to
         int thought_at = 0;     // ply of the position its last search was about
     };
 
@@ -71,6 +72,7 @@ private:
     void draw_evaluation_bar(float height);
     void draw_promotion_choice();
     void draw_game_over(ImVec2 center);
+    void draw_strength(chess::Color color);
     void draw_players();
     void draw_controls();
     void draw_engine_view();

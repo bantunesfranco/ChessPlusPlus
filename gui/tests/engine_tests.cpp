@@ -96,6 +96,45 @@ void test_mate_scores() {
     assert(chess::mate_distance(engine.info().score) == 2);
 }
 
+void test_strength() {
+    // Reports the options it was given as its move
+    const Script script(R"(
+while read -r command rest; do
+    case "$command" in
+        uci) echo "option name UCI_LimitStrength type check default false"
+             echo "option name UCI_Elo type spin default 1320 min 1320 max 3190"
+             echo "uciok" ;;
+        setoption) given="$given,${rest##*UCI_}" ;;
+        go) echo "bestmove [$(echo "$given" | tr ' ' '_')]"; given= ;;
+        quit) exit ;;
+    esac
+done
+)");
+    UciEngine engine(script.path());
+    assert(eventually([&] { return engine.elo_range().has_value(); }));
+    assert(engine.elo_range()->min == 1320 && engine.elo_range()->max == 3190);
+
+    const auto options_before_move = [&] {
+        engine.think("position startpos", 1);
+        std::optional<std::string> move;
+        assert(eventually([&] { return (move = engine.take_move()).has_value(); }));
+        return *move;
+    };
+    assert(options_before_move() == "[]");  // full strength unless asked otherwise
+    engine.limit_elo(1500);
+    assert(options_before_move() == "[,LimitStrength_value_true,Elo_value_1500]");
+    assert(options_before_move() == "[]");  // it remembers
+    engine.limit_elo(std::nullopt);
+    assert(options_before_move() == "[,LimitStrength_value_false]");
+
+    const Script fixed(ENGINE);
+    UciEngine without(fixed.path());
+    without.limit_elo(1500);  // harmless
+    without.think("position startpos", 1);
+    assert(eventually([&] { return !without.thinking(); }));
+    assert(!without.elo_range() && without.error().empty());
+}
+
 void test_broken_engines() {
     UciEngine missing("/no/such/engine");
     assert(eventually([&] { return !missing.error().empty(); }));
@@ -122,6 +161,7 @@ int main() {
     test_search();
     test_cancelled_searches_are_not_reported();
     test_mate_scores();
+    test_strength();
     test_broken_engines();
     std::cout << "Engine tests passed" << std::endl;
     return 0;

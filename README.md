@@ -31,7 +31,8 @@ older ones. The board and `chess-match` need Linux or another POSIX system.
 In the board, choose a human or an engine for each side. It shows the evaluation, search
 depth and expected line, and lets you take back moves, review the game or start from a FEN.
 To keep an engine version as an opponent, copy `build/release/bin/chess-uci` into a folder
-called `engines/` under a name of your choice.
+called `engines/` under a name of your choice. Other UCI engines work there as well, or a link
+to them. If an engine can limit its strength, as Stockfish can, a slider sets its Elo.
 
 To use another chess GUI, add `build/release/bin/chess-uci` to it as a UCI engine. It also
 works from a terminal:

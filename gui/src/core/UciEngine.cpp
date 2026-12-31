@@ -84,6 +84,11 @@ void UciEngine::think(const std::string& position, const int milliseconds) {
     cancel_locked();
     latest = {};
     searching = true;
+    if (wanted_elo != current_elo) {
+        send(std::string("setoption name UCI_LimitStrength value ") + (wanted_elo ? "true" : "false"));
+        if (wanted_elo) send("setoption name UCI_Elo value " + std::to_string(*wanted_elo));
+        current_elo = wanted_elo;
+    }
     send(position);
     send("go movetime " + std::to_string(milliseconds));
 }
@@ -99,6 +104,16 @@ void UciEngine::new_game() {
     cancel_locked();
     latest = {};
     send("ucinewgame");
+}
+
+std::optional<EloRange> UciEngine::elo_range() const {
+    const std::lock_guard lock(mutex);
+    return offered_elo;
+}
+
+void UciEngine::limit_elo(const std::optional<int> elo) {
+    const std::lock_guard lock(mutex);
+    if (offered_elo) wanted_elo = elo;
 }
 
 bool UciEngine::thinking() const {
@@ -151,6 +166,17 @@ void UciEngine::handle(const std::string& line) {
             searching = false;
             move = answer;
         }
+        return;
+    }
+    if (word == "option") {  // such as: option name UCI_Elo type spin default 1320 min 1320 max 3190
+        std::string name;
+        EloRange range;
+        words >> word >> name;
+        while (words >> word) {
+            if (word == "min") words >> range.min;
+            else if (word == "max") words >> range.max;
+        }
+        if (name == "UCI_Elo" && range.min < range.max) offered_elo = range;
         return;
     }
     if (word != "info" || cancelled > 0 || !searching) return;

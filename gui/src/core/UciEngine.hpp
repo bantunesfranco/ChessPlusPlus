@@ -21,6 +21,12 @@ struct EngineInfo {
     std::vector<std::string> line;  // UCI moves
 };
 
+/// The playing strengths an engine can be limited to
+struct EloRange {
+    int min = 0;
+    int max = 0;
+};
+
 /// A UCI engine in its own process. Nothing here waits for it: a thread listens, and the
 /// window asks for news every frame.
 class UciEngine {
@@ -39,6 +45,13 @@ public:
     void cancel();
 
     void new_game();
+
+    /// Empty if the engine cannot limit its strength, or has not said so yet
+    [[nodiscard]] std::optional<EloRange> elo_range() const;
+
+    /// Play at this strength from the next search on, or at full strength without one.
+    /// Only for engines with an elo_range().
+    void limit_elo(std::optional<int> elo);
 
     [[nodiscard]] bool thinking() const;
 
@@ -60,6 +73,8 @@ private:
     std::optional<std::string> move;
     EngineInfo latest;
     std::string problem;
+    std::optional<EloRange> offered_elo;
+    std::optional<int> wanted_elo, current_elo;  // nothing for full strength
 
     std::thread listener;
 
