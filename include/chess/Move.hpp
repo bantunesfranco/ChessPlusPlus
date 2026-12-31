@@ -14,6 +14,9 @@ namespace chess {
     private:
         uint32_t data = 0;  // Packed move data
 
+        /// Is the flag among these? One bit for each, tested all at once.
+        [[nodiscard]] bool is_one_of(const unsigned flags) const { return flags >> (int)flag() & 1; }
+
     public:
         Move() = default;
 
@@ -38,10 +41,11 @@ namespace chess {
 
         // Query methods
         [[nodiscard]] bool is_capture() const {
-            return flag() == MoveFlag::CAPTURE || flag() == MoveFlag::CAPTURE_PROMOTION || is_en_passant();
+            return is_one_of(1U << (int)MoveFlag::CAPTURE | 1U << (int)MoveFlag::CAPTURE_PROMOTION |
+                             1U << (int)MoveFlag::EN_PASSANT);
         }
         [[nodiscard]] bool is_promotion() const {
-            return flag() == MoveFlag::PROMOTION || flag() == MoveFlag::CAPTURE_PROMOTION;
+            return is_one_of(1U << (int)MoveFlag::PROMOTION | 1U << (int)MoveFlag::CAPTURE_PROMOTION);
         }
         [[nodiscard]] bool is_castling() const { return flag() == MoveFlag::CASTLING; }
         [[nodiscard]] bool is_en_passant() const { return flag() == MoveFlag::EN_PASSANT; }

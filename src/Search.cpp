@@ -113,9 +113,12 @@ public:
         : us(pos.side_to_move), suspects(in_check ? ~0ULL : internal::pinned_pieces(pos, us) |
                                                                 pos.pieces[(int)us][(int)PieceType::KING]) {}
 
+    [[nodiscard]] bool plainly_legal(const Move move) const {
+        return !internal::get_bit(suspects, move.from()) && !move.is_en_passant();
+    }
+
     [[nodiscard]] bool legal(const Move move, const Position& next) const {
-        if (!internal::get_bit(suspects, move.from()) && !move.is_en_passant()) return true;
-        return !internal::is_in_check(next, us);
+        return plainly_legal(move) || !internal::is_in_check(next, us);
     }
 
 private:
@@ -132,20 +135,20 @@ PieceType captured_type(const Position& pos, const Move capture) {
 /// How well quiet moves have done elsewhere in the search, from -MAX to MAX
 class HistoryHeuristic {
 private:
-    std::array<std::array<std::array<int, 64>, 64>, 2> history{};  // [color][from][to]
+    std::array<std::array<std::array<int16_t, 64>, 64>, 2> history{};  // [color][from][to]
 
 public:
     void add(const Color color, const Move m, const int bonus) {
-        int& score = history[(int)color][(int)m.from()][(int)m.to()];
+        int16_t& score = history[(int)color][(int)m.from()][(int)m.to()];
         // Pulls less the closer the score is to the limit, so it can never pass it
-        score += bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE;
+        score = (int16_t)(score + bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE);
     }
 
     /// Older experience counts less
     void age() {
         for (auto& color : history)
             for (auto& from : color)
-                for (int& score : from) score /= 2;
+                for (int16_t& score : from) score /= 2;
     }
 
     [[nodiscard]] int get_score(const Color color, const Move m) const {
@@ -174,8 +177,10 @@ public:
         score = (int16_t)(score + bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE);
     }
 
-    [[nodiscard]] int get(const int earlier, const int move) const {
-        return earlier == NONE ? 0 : scores[earlier * SIZE + move];
+    /// The scores of all follow-ups to one earlier move, by index()
+    [[nodiscard]] const int16_t* after(const int earlier) const {
+        static constexpr std::array<int16_t, SIZE> NOTHING{};
+        return earlier == NONE ? NOTHING.data() : &scores[earlier * SIZE];
     }
 
 private:
@@ -192,12 +197,12 @@ public:
     void age() {
         for (auto& piece : scores)
             for (auto& square : piece)
-                for (int& score : square) score /= 2;
+                for (int16_t& score : square) score /= 2;
     }
 
     void add(const Piece piece, const Square to, const PieceType taken, const int bonus) {
-        int& score = scores[(int)piece][(int)to][(int)taken];
-        score += bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE;
+        int16_t& score = scores[(int)piece][(int)to][(int)taken];
+        score = (int16_t)(score + bonus - score * std::abs(bonus) / MAX_HISTORY_SCORE);
     }
 
     [[nodiscard]] int get(const Piece piece, const Square to, const PieceType taken) const {
@@ -205,7 +210,7 @@ public:
     }
 
 private:
-    std::array<std::array<std::array<int, 6>, 64>, 12> scores{};
+    std::array<std::array<std::array<int16_t, 6>, 64>, 12> scores{};
 };
 
 /// Quiet moves that recently caused a cutoff at the same distance from the root
@@ -401,8 +406,19 @@ private:
                   Move excluded = Move());
     Score quiescence(const Position& pos, Score alpha, Score beta, int ply, bool in_check);
     Score captured_value(const Position& pos, Move capture) const;
-    int move_score(Move move, const Position& pos, Move ttmove, int ply) const;
-    int quiet_score(Move move, const Position& pos, int ply) const;
+    /// What followed well on the last two moves, looked up once for all quiet moves
+    struct FollowUps {
+        const int16_t* to_last;
+        const int16_t* to_own;
+    };
+    FollowUps follow_ups(int ply) const {
+        const int last = ply >= 1 ? line[ply - 1].played : ContinuationHistory::NONE;
+        const int own = ply >= 2 ? line[ply - 2].played : ContinuationHistory::NONE;
+        return {continuations.after(last), continuations.after(own)};
+    }
+
+    int move_score(Move move, const Position& pos, Move ttmove, int ply, const FollowUps& follow_ups) const;
+    int quiet_score(Move move, const Position& pos, const FollowUps& follow_ups) const;
     void reward(Move best, const MoveList& tried, const Position& pos, int depth, int ply);
     void reward_captures(Move best, const MoveList& tried, const Position& pos, int depth);
     static std::optional<Score> usable_score(const TTEntry& entry, int depth, Score alpha, Score beta, int ply);
@@ -419,23 +435,43 @@ class Engine::Impl::MovePicker {
 public:
     /// The hash move comes first; without move ordering, moves come as they were generated
     MovePicker(const Impl& engine, MoveList& moves, const Position& pos, const Move ttmove, const int ply)
-        : moves(moves), ordered(engine.config.use_move_ordering) {
+        : moves(moves), count(moves.size()), ordered(engine.config.use_move_ordering) {
         if (!ordered) return;
+        const FollowUps follow_ups = engine.follow_ups(ply);
         // Equally good moves keep their order, thanks to the low bits
-        for (size_t i = 0; i < moves.size(); ++i)
-            scores[i] = engine.move_score(moves[i], pos, ttmove, ply) * 256 + (255 - (int)i);
+        const size_t size = moves.size();
+        for (size_t i = 0; i < size; ++i) {
+            const Move move = moves[i];
+            const bool plain = !move.is_capture() && !move.is_promotion() && move != ttmove &&
+                               !engine.killers.is_killer(ply, move);
+            const int score = plain ? engine.quiet_score(move, pos, follow_ups)
+                                    : engine.move_score(move, pos, ttmove, ply, follow_ups);
+            scores[i] = score * 256 + (255 - (int)i);
+        }
     }
 
     std::optional<Move> next() {
-        if (taken == moves.size()) return std::nullopt;
+        if (taken == count) return std::nullopt;
         const auto first = moves.begin() + taken;
         if (ordered) {
-            const auto best = std::max_element(scores.begin() + taken, scores.begin() + moves.size()) - scores.begin();
+            const auto best = std::max_element(scores.begin() + taken, scores.begin() + count) - scores.begin();
             std::swap(scores[taken], scores[best]);
             std::iter_swap(first, moves.begin() + best);
         }
         ++taken;
         return *first;
+    }
+
+    /// Forget those of the moves still to come for which this is true
+    template <typename Condition>
+    void drop(const Condition& unwanted) {
+        size_t kept = taken;
+        for (size_t i = taken; i < count; ++i) {
+            if (unwanted(moves.begin()[i])) continue;
+            moves.begin()[kept] = moves.begin()[i];
+            scores[kept++] = scores[i];
+        }
+        count = kept;
     }
 
     /// Is the move handed out last a capture that loses material? So are all after it.
@@ -445,6 +481,7 @@ private:
     MoveList& moves;
     std::array<int, 256> scores;  // only filled as far as there are moves
     size_t taken = 0;
+    size_t count;
     bool ordered;
 };
 
@@ -453,7 +490,8 @@ void Engine::Impl::order_moves(MoveList& moves, const Position& pos, const Move 
     while (picker.next()) {}  // leaves the moves in order
 }
 
-int Engine::Impl::move_score(const Move move, const Position& pos, const Move ttmove, const int ply) const {
+int Engine::Impl::move_score(const Move move, const Position& pos, const Move ttmove, const int ply,
+                             const FollowUps& follow_ups) const {
     if (move == ttmove) return TT_MOVE_SCORE;
 
     if (move.is_capture() || move.is_promotion()) {
@@ -474,17 +512,14 @@ int Engine::Impl::move_score(const Move move, const Position& pos, const Move tt
     }
 
     if (killers.is_killer(ply, move)) return KILLER_SCORE;
-    return quiet_score(move, pos, ply);
+    return quiet_score(move, pos, follow_ups);
 }
 
 /// How well a quiet move has done so far: anywhere, as a reply to the last move, and as a
 /// follow-up to the own move before that
-int Engine::Impl::quiet_score(const Move move, const Position& pos, const int ply) const {
+int Engine::Impl::quiet_score(const Move move, const Position& pos, const FollowUps& follow_ups) const {
     const int index = ContinuationHistory::index(internal::piece_at(pos, move.from()), move.to());
-    int score = history.get_score(pos.side_to_move, move);
-    if (ply >= 1) score += continuations.get(line[ply - 1].played, index);
-    if (ply >= 2) score += continuations.get(line[ply - 2].played, index);
-    return score;
+    return history.get_score(pos.side_to_move, move) + follow_ups.to_last[index] + follow_ups.to_own[index];
 }
 
 /// One quiet move was good enough, while those tried before it were not
@@ -583,6 +618,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
     if (internal::is_insufficient_material(pos)) return 0;  // after a capture
     if (ply >= MAX_PLY) return static_evaluation(pos);
 
+    line[ply].played = ContinuationHistory::NONE;  // not kept track of here
     Move ttmove;
     if (config.use_transposition_table) {
         if (const std::optional<TTEntry> entry = ttable.lookup(pos.zobrist_hash)) {
@@ -740,6 +776,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     internal::generate_pseudo_legal_moves(pos, moves);
     MovePicker picker(*this, moves, pos, ttmove, ply);
     const LegalityCheck check(pos, in_check);
+    const internal::CheckSquares check_squares(pos);
 
     const bool reduce_late_moves = config.use_selective_search && config.use_move_ordering &&
                                    depth >= MIN_SELECTIVE_DEPTH && !in_check;
@@ -747,30 +784,52 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     Score best_score = -INFINITE_SCORE;
     Move best_move;
     int move_number = 0;
+    bool quiets_dropped = false;
     MoveList tried, tried_captures;  // moves that were not good enough
 
     while (const std::optional<Move> picked = picker.next()) {
         const Move move = *picked;
         if (move == excluded) continue;
+        const bool quiet = !move.is_capture() && !move.is_promotion();
+        const auto skip = [&](const bool gives_check) {
+            if (!selective || gives_check || move_number == 1 || is_mate(best_score)) return false;
+            // Quiet moves that come late, or that cannot make up for being far behind
+            const bool late = move_number > late_move_limit(depth, improving);
+            const bool far_behind = static_score + PRUNING_MARGIN * (depth + 1) <= alpha;
+            if (quiet && depth <= MAX_PRUNING_DEPTH && (late || far_behind)) return true;
+            return picker.losing() && depth <= MAX_HOPELESS_DEPTH &&
+                   internal::exchange_score(pos, move) < -HOPELESS_LOSS;
+        };
+
+        const int played = ContinuationHistory::index(internal::piece_at(pos, move.from()), move.to());
+        // Most moves can be judged before they are played, which saves playing those to skip
+        const std::optional<bool> foreseen =
+            check.plainly_legal(move) ? check_squares.gives_check(pos, move) : std::nullopt;
+        if (foreseen) {
+            ++move_number;
+            line[ply].played = played;
+            if (skip(*foreseen)) {
+                // The other quiet moves come even later, so they would all be skipped as well
+                if (quiet && !quiets_dropped) {
+                    quiets_dropped = true;
+                    picker.drop([&](const Move other) {
+                        return !other.is_capture() && !other.is_promotion() && check.plainly_legal(other) &&
+                               check_squares.gives_check(pos, other) == false;
+                    });
+                }
+                continue;
+            }
+        }
         Position next = pos;
         internal::apply_move(next, move);
         ttable.prefetch(next.zobrist_hash);
-        if (!check.legal(move, next)) continue;
-        ++move_number;
-
-        const bool quiet = !move.is_capture() && !move.is_promotion();
-        const bool gives_check = internal::is_in_check(next, next.side_to_move);
-        line[ply].played = ContinuationHistory::index(internal::piece_at(pos, move.from()), move.to());
-
-        // Quiet moves that come late, or that cannot make up for being far behind
-        if (selective && quiet && !gives_check && move_number > 1 && !is_mate(best_score) &&
-            depth <= MAX_PRUNING_DEPTH &&
-            (move_number > late_move_limit(depth, improving) || static_score + PRUNING_MARGIN * (depth + 1) <= alpha))
-            continue;
-
-        if (selective && picker.losing() && !gives_check && move_number > 1 && !is_mate(best_score) &&
-            depth <= MAX_HOPELESS_DEPTH && internal::exchange_score(pos, move) < -HOPELESS_LOSS)
-            continue;
+        if (!foreseen) {
+            if (!check.legal(move, next)) continue;
+            ++move_number;
+            line[ply].played = played;
+        }
+        const bool gives_check = foreseen ? *foreseen : internal::is_in_check(next, next.side_to_move);
+        if (!foreseen && skip(gives_check)) continue;
 
         Score score;
         if (move_number == 1) {
@@ -781,7 +840,8 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
             int reduction = 0;
             if (reduce_late_moves && quiet && move_number > 3 && !killers.is_killer(ply, move) && !gives_check)
                 reduction = std::clamp(late_move_reduction(depth, move_number) - open_window - improving
-                                           - quiet_score(move, pos, ply) / HISTORY_PER_REDUCTION, 0, depth - 2);
+                                           - quiet_score(move, pos, follow_ups(ply)) / HISTORY_PER_REDUCTION,
+                                       0, depth - 2);
 
             score = search_child(next, depth - 1 - reduction, alpha, alpha + 1, ply, gives_check);
             if (score > alpha && reduction > 0)

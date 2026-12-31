@@ -27,6 +27,20 @@ namespace chess::internal {
             pos.zobrist_hash ^= zobrist().piece(piece, sq);
         }
 
+        /// Move a piece to an empty square
+        void move_piece(Position& pos, const Color color, const PieceType type, const Square from, const Square to) {
+            const Piece piece = make_piece(color, type);
+            const Bitboard both = 1ULL << (int)from | 1ULL << (int)to;
+            pos.pieces[(int)color][(int)type] ^= both;
+            pos.occupancy[(int)color] ^= both;
+            pos.occupancy_all ^= both;
+            pos.board[(int)from] = (uint8_t)Piece::NONE;
+            pos.board[(int)to] = (uint8_t)piece;
+            const auto& values = PIECE_VALUES_ON[(int)piece];
+            pos.piece_values += values[(int)to] - values[(int)from];
+            pos.zobrist_hash ^= zobrist().piece(piece, from) ^ zobrist().piece(piece, to);
+        }
+
         /// Castling rights that survive a move from or to a square
         constexpr std::array<uint8_t, 64> KEPT_RIGHTS = [] {
             std::array<uint8_t, 64> kept{};
@@ -166,25 +180,41 @@ namespace chess::internal {
         return attackers(pos, king, opposite(color)) != 0;
     }
 
-    Bitboard pinned_pieces(const Position& pos, const Color color) {
-        const auto& enemies = pos.pieces[(int)opposite(color)];
-        const auto king = (Square)lsb(pos.pieces[(int)color][(int)PieceType::KING]);
-        const Bitboard queens = enemies[(int)PieceType::QUEEN];
-        Bitboard pinned = 0;
-
-        // Enemies that would attack the king on an empty board pin a piece that stands
-        // alone between them
-        const auto add = [&](Bitboard pinners, const auto& attacks) {
-            while (pinners) {
-                const auto pinner = (Square)pop_lsb(pinners);
-                const Bitboard between = attacks(king, 1ULL << (int)pinner) & attacks(pinner, 1ULL << (int)king) &
+    /// Pieces of either side that stand alone between a king and a slider of one side
+    static Bitboard lone_blockers(const Position& pos, const Square king, const Color sliders) {
+        const auto& pieces = pos.pieces[(int)sliders];
+        const Bitboard queens = pieces[(int)PieceType::QUEEN];
+        Bitboard blockers = 0;
+        const auto add = [&](Bitboard bb, const auto& attacks) {
+            while (bb) {
+                const auto slider = (Square)pop_lsb(bb);
+                const Bitboard between = attacks(king, 1ULL << (int)slider) & attacks(slider, 1ULL << (int)king) &
                                          pos.occupancy_all;
-                if (between && !(between & (between - 1))) pinned |= between;
+                if (between && !(between & (between - 1))) blockers |= between;
             }
         };
-        add(rook_attacks(king, 0) & (enemies[(int)PieceType::ROOK] | queens), rook_attacks);
-        add(bishop_attacks(king, 0) & (enemies[(int)PieceType::BISHOP] | queens), bishop_attacks);
-        return pinned & pos.occupancy[(int)color];
+        // Those that would attack the king on an empty board
+        add(rook_attacks(king, 0) & (pieces[(int)PieceType::ROOK] | queens), rook_attacks);
+        add(bishop_attacks(king, 0) & (pieces[(int)PieceType::BISHOP] | queens), bishop_attacks);
+        return blockers;
+    }
+
+    static Square king_of(const Position& pos, const Color color) {
+        return (Square)lsb(pos.pieces[(int)color][(int)PieceType::KING]);
+    }
+
+    Bitboard pinned_pieces(const Position& pos, const Color color) {
+        return lone_blockers(pos, king_of(pos, color), opposite(color)) & pos.occupancy[(int)color];
+    }
+
+    CheckSquares::CheckSquares(const Position& pos) {
+        const Color us = pos.side_to_move, them = opposite(us);
+        const Square king = king_of(pos, them);
+        const Bitboard diagonal = bishop_attacks(king, pos.occupancy_all);
+        const Bitboard straight = rook_attacks(king, pos.occupancy_all);
+        squares = {PAWN_ATTACKS[(int)them][(int)king], KNIGHT_ATTACKS[(int)king], diagonal, straight,
+                   diagonal | straight, 0};  // a king never gives check
+        uncovering = lone_blockers(pos, king, us) & pos.occupancy[(int)us];
     }
 
     void apply_move(Position& pos, const Move move) {
@@ -200,14 +230,18 @@ namespace chess::internal {
             const Square victim = move.is_en_passant() ? en_passant_victim(to, us) : to;
             toggle_piece(pos, them, get_piece_type(piece_at(pos, victim)), victim);
         }
-        toggle_piece(pos, us, type, from);
-        toggle_piece(pos, us, move.is_promotion() ? move.promotion() : type, to);
+        if (move.is_promotion()) {
+            toggle_piece(pos, us, type, from);
+            toggle_piece(pos, us, move.promotion(), to);
+        } else {
+            move_piece(pos, us, type, from, to);
+        }
 
         if (move.is_castling()) {
             const bool kingside = square_file(to) == 6;
             const int rank = square_rank(to);
-            toggle_piece(pos, us, PieceType::ROOK, make_square(kingside ? 7 : 0, rank));
-            toggle_piece(pos, us, PieceType::ROOK, make_square(kingside ? 5 : 3, rank));
+            const Square rook_from = make_square(kingside ? 7 : 0, rank), rook_to = make_square(kingside ? 5 : 3, rank);
+            move_piece(pos, us, PieceType::ROOK, rook_from, rook_to);
         }
 
         const uint8_t kept_rights = pos.castle_rights & KEPT_RIGHTS[(int)from] & KEPT_RIGHTS[(int)to];

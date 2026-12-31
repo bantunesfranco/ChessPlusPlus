@@ -3,6 +3,9 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#ifdef __BMI2__
+#include <immintrin.h>
+#endif
 
 #include "chess/types.hpp"
 
@@ -141,7 +144,11 @@ namespace chess::internal {
         int shift;
 
         [[nodiscard]] size_t index(const Bitboard occupancy) const {
+#ifdef __BMI2__
+            return _pext_u64(occupancy, mask);  // one instruction that does the same without a magic number
+#else
             return ((occupancy & mask) * factor) >> shift;
+#endif
         }
     };
 

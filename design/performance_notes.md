@@ -22,6 +22,30 @@ comparison.
 structures are worth and which pawns are passed gives 3 to 5%, keeping material and the
 piece-square values up to date with every move about 2%.
 
+**After v20**, first step: another 7%, again with the same positions searched. Whether a move
+gives check is now known before it is played, so that moves to be skipped are not played at all
+(3 to 4%). A piece moves in one step instead of being taken off and put back, and what followed
+well on the last two moves is looked up once per position (3 to 4% together).
+
+Second step: another 5 to 11%. Once a quiet move is skipped, all quiet moves after it would be
+as well, unless they give check. They are now dropped together instead of being chosen one by one.
+This showed that the capture search read a leftover note about the move played before, which had
+nothing to do with its position; it is now cleared. That changes the search slightly (about 1%
+more positions at depth 11). With the note cleared in both, the versions with and without
+dropping search the same 47,045,632 positions at depth 13.
+
+Third step: another 4.5%, with exactly the same positions searched (47,045,632 at depth 13).
+Attacks of sliding pieces are looked up with one instruction (`pext`) where the processor has it,
+the history tables take half the memory, and scoring plain quiet moves takes a short cut.
+Loading remembered evaluations ahead of time made no difference.
+
+**Where the time goes now** (callgrind after the first of these steps, 4,619 instructions per position,
+5,255 for v20): search and choosing the next move 23%, evaluation 21%, scoring moves 16%,
+making moves 9%, move generation 7%, captures in the search 6%, exchanges 5%, testing for check 2%.
+
+**Tried after v20 and slower:** finding the highest move score eight moves at a time (11%
+slower) and judging captures that may lose material only once their turn comes (2% slower).
+
 **Where the time went before** (callgrind on v13, about 5,800 instructions per position):
 
 | Part | Share |
@@ -35,7 +59,6 @@ piece-square values up to date with every move about 2%.
 
 **Ideas for later:**
 
-- Judge captures that may lose material only once their turn comes: 1%, for quite some code
 - Try the move from the transposition table before generating the others. This changes the
   order of moves a little, so it needs a match
 

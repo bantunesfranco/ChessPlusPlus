@@ -22,7 +22,7 @@ namespace chess::internal {
         const Bitboard straight = both(PieceType::ROOK) | both(PieceType::QUEEN);
 
         // gains[n] is what the n-th capture wins if nothing follows
-        std::array<Score, 33> gains{};
+        std::array<Score, 33> gains;  // filled as far as needed
         PieceType standing = get_piece_type(piece_at(pos, move.from()));  // on the target, up for capture
         gains[0] = move.is_en_passant() ? value(PieceType::PAWN) : value(get_piece_type(piece_at(pos, target)));
         if (move.is_promotion()) {

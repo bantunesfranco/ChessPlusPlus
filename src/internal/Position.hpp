@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "chess/Move.hpp"
 #include "chess/types.hpp"
@@ -61,6 +62,23 @@ namespace chess::internal {
 
     /// Pieces of a side that may leave their king in check by moving
     [[nodiscard]] Bitboard pinned_pieces(const Position& pos, Color color);
+
+    /// Tells whether moves of the side to move give check, without playing them
+    class CheckSquares {
+    public:
+        explicit CheckSquares(const Position& pos);
+
+        /// Nothing if it takes a look at the position after the move to tell
+        [[nodiscard]] std::optional<bool> gives_check(const Position& pos, const Move move) const {
+            if (get_bit(uncovering, move.from()) || move.is_castling() || move.is_en_passant() || move.is_promotion())
+                return std::nullopt;
+            return get_bit(squares[(int)get_piece_type(piece_at(pos, move.from()))], move.to());
+        }
+
+    private:
+        std::array<Bitboard, 6> squares;  // from where a piece of each type attacks the enemy king
+        Bitboard uncovering;              // our pieces that uncover an attack on it by moving
+    };
 
     /// Play a move from generate_pseudo_legal_moves
     void apply_move(Position& pos, Move move);

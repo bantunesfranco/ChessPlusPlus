@@ -51,6 +51,19 @@ void check_pins(const Position& pos, const MoveList& moves) {
         if (!get_bit(suspects, move.from()) && !move.is_en_passant()) assert(keeps_king_safe(pos, move));
 }
 
+/// What can be said about a move beforehand has to be true once it is played
+void check_check_squares(const Position& pos, const MoveList& moves) {
+    if (is_in_check(pos, opposite(pos.side_to_move))) return;
+    const CheckSquares squares(pos);
+    for (const Move move : moves) {
+        const std::optional<bool> foreseen = squares.gives_check(pos, move);
+        Position next = pos;
+        apply_move(next, move);
+        if (is_in_check(next, pos.side_to_move)) continue;  // not legal
+        if (foreseen) assert(*foreseen == is_in_check(next, next.side_to_move));
+    }
+}
+
 /// The evaluation with a memory has to agree with the one that works out everything
 void check_evaluation(const Position& pos) {
     static const PieceSquareTables tables;
@@ -68,6 +81,7 @@ int play(Position pos, std::mt19937& random) {
         MoveList moves;
         generate_pseudo_legal_moves(pos, moves);
         check_pins(pos, moves);
+        check_check_squares(pos, moves);
         generate_legal_moves(pos, moves);
         if (moves.empty()) break;
         if (!is_in_check(pos, pos.side_to_move) && random() % 8 == 0) {
