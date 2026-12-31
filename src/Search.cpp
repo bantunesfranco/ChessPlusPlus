@@ -785,6 +785,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
             pv.clear(ply);  // of what that search left there
             if (others < close) extension = 1;
             else if (close >= beta && !open_window) return close;  // several moves are too good for the opponent
+            else if (known >= beta || expect_cut) extension = -1;  // others are about as good, so less depends on it
         }
     }
 
@@ -857,7 +858,8 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
             // better, and search it properly only if it is.
             int reduction = 0;
             if (reduce_late_moves && quiet && move_number > 3 && !killers.is_killer(ply, move) && !gives_check)
-                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window - improving + expect_cut
+                reduction = std::clamp(late_move_reduction(depth, move_number) - open_window - improving
+                                           + 2 * expect_cut
                                            - quiet_score(move, pos, follow_ups(ply)) / HISTORY_PER_REDUCTION,
                                        0, depth - 2);
 
