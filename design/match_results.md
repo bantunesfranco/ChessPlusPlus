@@ -551,3 +551,8 @@ v20 plays Stockfish's choice in 52% of its moves and loses 0.08 pawns per move o
 that is in the middlegame. Of its 28 big middlegame mistakes, 16 lose material within seven
 moves, and 13 of those stay wrong with 20 seconds. So what is left in the middlegame is mostly
 short-range tactics that more time does not bring to light.
+
+**Quiet checks in the capture search (not played):** tried on those 16 positions, with checks
+that do not lose the piece in the first ply of the capture search. With 3.5 seconds each, v20
+makes a big mistake again in 10 and the new version in 11; with 12 seconds both in 9. It takes 7%
+longer to the same depth. So the missed tactics do not hinge on such checks.
