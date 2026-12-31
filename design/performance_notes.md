@@ -43,6 +43,10 @@ Loading remembered evaluations ahead of time made no difference.
 5,255 for v20): search and choosing the next move 23%, evaluation 21%, scoring moves 16%,
 making moves 9%, move generation 7%, captures in the search 6%, exchanges 5%, testing for check 2%.
 
+**Tried on v21, not kept:** scoring quiet moves only when their turn comes. That saves 56% of the
+scoring, but no more than 2% of the time, and changes the order of moves. A recorded profile
+(Clang) makes v21 about 3% faster with the same positions searched.
+
 **Tried after v20 and slower:** finding the highest move score eight moves at a time (11%
 slower) and judging captures that may lose material only once their turn comes (2% slower).
 
