@@ -556,3 +556,13 @@ short-range tactics that more time does not bring to light.
 that do not lose the piece in the first ply of the capture search. With 3.5 seconds each, v20
 makes a big mistake again in 10 and the new version in 11; with 12 seconds both in 9. It takes 7%
 longer to the same depth. So the missed tactics do not hinge on such checks.
+
+**With a full minute** v20 repeats only 5 of the 16 mistakes, against 10 with 3.5 seconds, so it is
+depth that is missing after all. In four of six lines where it notices the danger only once the
+reply is played, that reply is a quiet move with a threat.
+
+**Taking threats seriously (not kept):** quiet moves that attack something worth more than the
+piece itself are tried early, never skipped and never reduced. On 34 positions with missed
+tactics, 13 big mistakes instead of 18 at 3.5 seconds each, for 16% more time to the same depth.
+Against v20 at 50 ms per move and 32 MB hash, a fixed 1500 games: 464 wins, 509 draws, 527 losses,
+47.9%, -15 Elo (-29 to -0). Finding more of the hard tactics does not make up for the lost depth.
