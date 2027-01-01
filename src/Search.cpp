@@ -396,6 +396,7 @@ private:
     struct Ply {
         Score static_score = -INFINITE_SCORE;  // lowest possible when in check
         int played = -1;                       // the move being searched, see ContinuationHistory
+        bool sound = false;                    // it does not lose material; only known if it gives check
     };
     std::array<Ply, MAX_PLY + 1> line;
     uint64_t nodes = 0;
@@ -426,6 +427,12 @@ private:
         const int last = ply >= 1 ? line[ply - 1].played : ContinuationHistory::NONE;
         const int own = ply >= 2 ? line[ply - 2].played : ContinuationHistory::NONE;
         return {continuations.after(last), continuations.after(own)};
+    }
+
+    /// The two moves that led to this ply, for the correction history
+    int last_moves(int ply) const {
+        if (ply < 2) return internal::CorrectionHistory::UNKNOWN;
+        return internal::CorrectionHistory::moves_key(line[ply - 2].played, line[ply - 1].played);
     }
 
     int move_score(Move move, const Position& pos, Move ttmove, int ply, const FollowUps& follow_ups) const;
@@ -654,7 +661,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
         internal::generate_pseudo_legal_moves(pos, moves);
     } else {
         // Stand-pat: the side to move can usually do at least as well as doing nothing
-        best_score = better_estimate(corrections.correct(pos, static_evaluation(pos)), entry, ply);
+        best_score = better_estimate(corrections.correct(pos, static_evaluation(pos), last_moves(ply)), entry, ply);
         stand_pat = best_score;
         if (best_score >= beta) return best_score;
         alpha = std::max(alpha, best_score);
@@ -719,9 +726,13 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     const Color us = pos.side_to_move;
     if (pos.halfmove_clock >= 100) return in_check && !internal::has_legal_move(pos) ? -(CHECKMATE - ply) : 0;
 
-    // Do not stop in the middle of a series of checks. The limit keeps long ones from
-    // taking over the search.
-    if (config.use_selective_search && in_check && ply < 2 * root_depth) ++depth;
+    // Do not stop in the middle of an attack: look deeper after a check that leaves a single way
+    // out, or few and does not lose material. The limit keeps long series of checks from taking
+    // over the search.
+    if (config.use_selective_search && in_check && ply < 2 * root_depth) {
+        const int ways_out = internal::count_legal_moves(pos, 4);
+        if (ways_out <= 1 || (ways_out <= 3 && ply > 0 && line[ply - 1].sound)) ++depth;
+    }
 
     if (ply >= MAX_PLY || (depth <= 0 && config.use_quiescence_search))
         return quiescence(pos, alpha, beta, ply, in_check);
@@ -744,7 +755,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
 
     const bool selective = config.use_selective_search && !open_window && !in_check && !is_mate(beta);
     const Score evaluation = in_check ? 0 : static_evaluation(pos);
-    const Score static_score = in_check ? 0 : corrections.correct(pos, evaluation);
+    const Score static_score = in_check ? 0 : corrections.correct(pos, evaluation, last_moves(ply));
 
     // Is this side better off than before its last move? Then its good moves are more
     // likely to work, and it deserves a closer look.
@@ -848,6 +859,8 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         const bool gives_check = foreseen ? *foreseen : internal::is_in_check(next, next.side_to_move);
         if (!foreseen && skip(gives_check)) continue;
 
+        if (gives_check) line[ply].sound = internal::exchange_score(pos, move) >= 0;
+
         Score score;
         if (move_number == 1) {
             // If this move refutes the position, all replies to it have to fail, and the other way round
@@ -902,7 +915,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     const bool says_nothing = (best_score >= beta && best_score <= static_score) ||
                               (best_score <= original_alpha && best_score >= static_score);
     if (config.use_selective_search && !in_check && !tactical && !says_nothing && !is_mate(best_score))
-        corrections.learn(pos, evaluation, best_score, depth);
+        corrections.learn(pos, evaluation, best_score, depth, last_moves(ply));
 
     store_result(pos, best_score, depth, original_alpha, beta, ply, best_move);
     return best_score;

@@ -294,6 +294,14 @@ namespace chess::internal {
         generate(pos, true, moves);
     }
 
+    int count_legal_moves(const Position& pos, const int limit) {
+        MoveList moves;
+        generate_pseudo_legal_moves(pos, moves);
+        int legal = 0;
+        for (size_t i = 0; i < moves.size() && legal < limit; ++i) legal += keeps_king_safe(pos, moves[i]);
+        return legal;
+    }
+
     bool has_legal_move(const Position& pos) {
         MoveList moves;
         generate_pseudo_legal_moves(pos, moves);

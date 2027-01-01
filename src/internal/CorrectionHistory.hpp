@@ -15,23 +15,34 @@ namespace chess::internal {
     class CorrectionHistory {
     public:
         static constexpr Score MAX_CORRECTION = 80;
+        static constexpr int UNKNOWN = -1;
+
+        /// A number for two moves in a row, each given as a number that is negative if unknown
+        static int moves_key(const int before, const int last) {
+            if (before < 0 || last < 0) return UNKNOWN;
+            return (int)(((uint32_t)before * 1024 + (uint32_t)last) * 2654435769U >> 16);
+        }
 
         /// The evaluation, moved by what was learned. 0 is left alone: it is a known draw.
-        [[nodiscard]] Score correct(const Position& pos, const Score evaluation) const {
+        /// last_moves stands for the two moves that led here, see moves_key().
+        [[nodiscard]] Score correct(const Position& pos, const Score evaluation, const int last_moves = UNKNOWN) const {
             if (evaluation == 0) return 0;
-            return evaluation + total(entries(pos)) / PRECISION;
+            return evaluation + total(entries(pos, last_moves)) / PRECISION;
         }
 
         /// A search of this depth found the score of a position that was evaluated like this
-        void learn(const Position& pos, const Score evaluation, const Score found, const int depth) {
-            const Entries found_in = entries(pos);
+        void learn(const Position& pos, const Score evaluation, const Score found, const int depth,
+                   const int last_moves = UNKNOWN) {
+            const Entries found_in = entries(pos, last_moves);
             // A moving average, in which deeper searches count more
             const int weight = std::min(depth + 1, MAX_WEIGHT);
             const int error = std::clamp(found - evaluation, -4 * MAX_CORRECTION, 4 * MAX_CORRECTION) * PRECISION;
             // They share what is left to explain, so that together they do not correct too much
             const int change = (error - total(found_in)) * weight / WEIGHT_SCALE;
-            for (const size_t entry : found_in)
+            for (const size_t entry : found_in) {
+                if (entry == NOWHERE) continue;
                 corrections[entry] = std::clamp(corrections[entry] + change, -LIMIT, LIMIT);
+            }
         }
 
         void clear() { std::ranges::fill(corrections, 0); }
@@ -43,11 +54,16 @@ namespace chess::internal {
         static constexpr int LIMIT = MAX_CORRECTION * PRECISION;
         static constexpr size_t SIZE = 1 << 14;  // of each table, for each side to move
 
-        /// Places for the pawn structure and for the pieces of either side
-        using Entries = std::array<size_t, 3>;
+        static constexpr size_t MOVES_SIZE = 1 << 16;
 
-        static Entries entries(const Position& pos) {
-            return {pawns(pos), 2 * SIZE + pieces(pos, Color::WHITE), 4 * SIZE + pieces(pos, Color::BLACK)};
+        /// Places for the pawn structure, for the pieces of either side and for the last moves. The
+        /// very last place stays empty, for when the moves are unknown.
+        using Entries = std::array<size_t, 4>;
+        static constexpr size_t NOWHERE = 6 * SIZE + MOVES_SIZE;
+
+        static Entries entries(const Position& pos, const int last_moves) {
+            const size_t moves = last_moves == UNKNOWN ? NOWHERE : 6 * SIZE + (size_t)last_moves;
+            return {pawns(pos), 2 * SIZE + pieces(pos, Color::WHITE), 4 * SIZE + pieces(pos, Color::BLACK), moves};
         }
 
         [[nodiscard]] int total(const Entries& entries) const {
@@ -72,7 +88,7 @@ namespace chess::internal {
             return (mixed >> 50) * 2 + (size_t)pos.side_to_move;
         }
 
-        std::vector<int> corrections = std::vector<int>(3 * SIZE * 2);
+        std::vector<int> corrections = std::vector<int>(NOWHERE + 1);
     };
 
 }  // namespace chess::internal

@@ -25,6 +25,15 @@ int main() {
     assert(history.correct(open, 100) < 80 && history.correct(open, 100) > 55);
     assert(history.correct(closed, 0) == 0);              // a known draw stays one
 
+    // The last two moves count as well, but only the same two in the same order
+    CorrectionHistory by_moves;
+    const int key = CorrectionHistory::moves_key(100, 700), other = CorrectionHistory::moves_key(700, 100);
+    assert(key != other && CorrectionHistory::moves_key(-1, 5) == CorrectionHistory::UNKNOWN);
+    for (int i = 0; i < 200; ++i) by_moves.learn(closed, 100, 50, 8, key);
+    assert(std::abs(by_moves.correct(closed, 100, key) - 50) <= 2);
+    assert(by_moves.correct(closed, 100, other) > by_moves.correct(closed, 100, key) + 5);
+    assert(by_moves.correct(closed, 100) == by_moves.correct(closed, 100, other));
+
     // One surprise does not change much, a deep search changes more than a shallow one
     CorrectionHistory shallow, deep;
     shallow.learn(closed, 100, 0, 1);

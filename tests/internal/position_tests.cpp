@@ -1,5 +1,6 @@
 // Positions keep some things up to date that could also be worked out from scratch. Plays
 // random games and checks after every move that both agree.
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <random>
@@ -64,6 +65,12 @@ void check_check_squares(const Position& pos, const MoveList& moves) {
     }
 }
 
+/// Counting stops at the limit, but is right up to there
+void check_legal_count(const Position& pos, const MoveList& moves) {
+    const auto legal = (int)std::ranges::count_if(moves, [&](const Move move) { return keeps_king_safe(pos, move); });
+    for (const int limit : {1, 2, 4, 300}) assert(count_legal_moves(pos, limit) == std::min(legal, limit));
+}
+
 /// The evaluation with a memory has to agree with the one that works out everything
 void check_evaluation(const Position& pos) {
     static const PieceSquareTables tables;
@@ -82,6 +89,7 @@ int play(Position pos, std::mt19937& random) {
         generate_pseudo_legal_moves(pos, moves);
         check_pins(pos, moves);
         check_check_squares(pos, moves);
+        check_legal_count(pos, moves);
         generate_legal_moves(pos, moves);
         if (moves.empty()) break;
         if (!is_in_check(pos, pos.side_to_move) && random() % 8 == 0) {

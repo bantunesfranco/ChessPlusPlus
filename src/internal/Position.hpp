@@ -93,6 +93,8 @@ namespace chess::internal {
     /// Only captures and promotions, pseudo-legal
     void generate_pseudo_legal_tactical_moves(const Position& pos, MoveList& moves);
 
+    /// The number of legal moves, but no more than this many
+    [[nodiscard]] int count_legal_moves(const Position& pos, int limit);
     [[nodiscard]] bool has_legal_move(const Position& pos);
 
     /// See Board::is_insufficient_material

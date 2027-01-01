@@ -51,6 +51,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v20 | Learns during the game how wrong its evaluation is for a pawn structure and which captures work; 5.5% faster | v19 | 1500 | 543 | 488 | 469 | 52.5% | +17 (+3 to +32) |
 | v21 | 20% faster; the capture search no longer reads a leftover note about an unrelated move | v20 | 1000 | 403 | 332 | 265 | 56.9% | +48 (+31 to +66) |
 | v22 | Uses remembered search scores as estimates, corrects its evaluation by the pieces too, searches less where one reply should refute | v21 | 1000 | 406 | 329 | 265 | 57.0% | +49 (+32 to +67) |
+| v23 | Searches less where a refutation is expected, deeper only after checks that matter, and corrects its evaluation by the last two moves | v22 | 1000 at 200 ms | 329 | 405 | 266 | 53.1% | +22 (+5 to +39) |
 
 ## Single features
 
@@ -659,7 +660,7 @@ of them proves it. Deeper is left out.
 On the 34 positions with missed tactics, v22 makes 16 big mistakes at 3.5 seconds each, these make
 15, 16 and 17.
 
-## Move ordering, checks and a rule for endgames (none kept)
+## Move ordering, checks and a rule for endgames (only the mix kept, for v23)
 
 **Move ordering is good:** in positions that are refuted, the first move searched is the refutation
 in 91.7% of cases at depth 11 and 92.5% at depth 14; without a move from an earlier search 81 to 87%
@@ -688,3 +689,16 @@ and the engine fought less for a pawn.
 
 **Where v21 loses ground,** analysed like v20: 43 mistakes of a pawn or more in 100 games (v20 45), 28
 of them not corrected with 20 seconds to think (30), 57% of the cost in the middlegame (52%).
+
+**Correction by the last two moves:** what was learned about the evaluation after the
+same two moves counts as well, next to pawns and pieces. 2% slower. Against the main version at 50 ms
+per move, 1000 games: 340 wins, 337 draws, 323 losses, 50.8%, +6 Elo (-12 to +23). Kept as part of v23.
+
+## Three small gains together (v23)
+
+Shallower and stronger refutation, the mix for checks, and the correction by the last two moves were
+each ahead at 50 ms per move, but none of them was proven: +7, +5 and +6 Elo. Together against v22
+at 200 ms per move with 32 MB hash, a fixed 1000 games with new openings: 329 wins, 405 draws, 266
+losses, 53.1%, +22 Elo (+5 to +39). The same depth takes about 65% of the time v22 needs.
+
+So small gains that cannot be told from zero one by one are worth testing together.
