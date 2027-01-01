@@ -11,7 +11,7 @@
 //     chess-match chess-uci /usr/games/stockfish,UCI_LimitStrength=true,UCI_Elo=3000 40 120000+1000
 //
 // Keep a copy of build/release/bin/chess-uci before
-// changing the engine, then play the new build against it. Every random opening is
+// changing the engine, then play the new build against it. Every opening is
 // played twice, once with each colour. The result is from NEW's point of view; the
 // change is proven only if the Elo range does not include 0. Record it in
 // design/match_results.md.
@@ -25,6 +25,14 @@
 // engines chose are followed by their score (centipawns for the side to move, or #moves
 // to mate) and depth, such as g1f3/35/17.
 //
+// To pause a match, and again to go on: pkill -USR1 chess-match. Every game waits before its
+// next move, when no clock is running.
+//
+// To stop it: Ctrl+C or pkill chess-match. The games being played are finished first; asking a
+// second time does not wait for them. It can be continued later, even after a restart: the
+// same command with the same games file counts the games that are in it and plays only the
+// others. So give every match a file of its own.
+//
 // Leave at least one processor core free, or the engines disturb each other.
 // Needs a POSIX system.
 #include <algorithm>
@@ -36,6 +44,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -57,7 +66,9 @@ using namespace chess;
 namespace {
 
 constexpr int OPENING_PLIES = 8;
-constexpr int MAX_OPENING_SCORE = 80;  // centipawns, so that neither side starts out winning
+constexpr int OPENING_DEPTH = 6;
+constexpr Score OPENING_CHOICE = 20;      // centipawns a move may be worse than the best one
+constexpr Score MAX_OPENING_SCORE = 40;   // so that neither side starts out better
 constexpr int MAX_GAME_PLIES = 300;    // longer games count as draws
 
 /// An engine as given on the command line: PATH or PATH,Option=Value,Option=Value
@@ -89,6 +100,7 @@ public:
         pid = fork();
         if (pid < 0) throw std::runtime_error("Cannot start a process");
         if (pid == 0) {
+            std::signal(SIGINT, SIG_IGN);  // Ctrl+C reaches the engines too, but they have to finish their games
             dup2(to[0], STDIN_FILENO);
             dup2(from[1], STDOUT_FILENO);
             execl(path.c_str(), path.c_str(), nullptr);
@@ -165,19 +177,46 @@ private:
 
 using Opening = std::vector<Move>;
 
-std::vector<Opening> random_openings(const size_t count, const unsigned seed) {
+/// The start of a game's line in a games file, without the result and how it ended
+std::string game_key(const std::string& white, const std::string& black, const Opening& opening) {
+    std::string key = white + ';' + black + ';';
+    for (const Move move : opening) key += move.to_uci() + ' ';
+    return key;
+}
+
+/// White's score in the games that a file already has, by game_key
+std::map<std::string, double> finished_games(const std::string& path) {
+    std::map<std::string, double> finished;
+    std::ifstream file(path);
+    for (std::string line; std::getline(file, line);) {
+        std::istringstream fields(line);
+        std::string result, white, black, ending;
+        for (std::string* field : {&result, &white, &black, &ending}) std::getline(fields, *field, ';');
+        std::string key = white + ';' + black + ';', move;
+        for (int i = 0; i < OPENING_PLIES && fields >> move; ++i) key += move + ' ';
+        finished[key] = result == "1-0" ? 1 : result == "0-1" ? 0 : 0.5;
+    }
+    return finished;
+}
+
+/// Sensible openings that differ: every move is picked from those about as good as the best
+std::vector<Opening> varied_openings(const size_t count, const unsigned seed) {
     std::mt19937 random(seed);
     Engine judge;
     std::vector<Opening> openings;
     while (openings.size() < count) {
         Board board;
         Opening opening;
-        MoveList moves;
-        for (board.generate_moves(moves); opening.size() < OPENING_PLIES && !moves.empty(); board.generate_moves(moves)) {
-            opening.push_back(moves[random() % moves.size()]);
+        while (opening.size() < OPENING_PLIES) {
+            const auto scores = judge.analyze(board, OPENING_DEPTH).move_scores;  // best first
+            const auto good = std::ranges::count_if(scores, [&](const auto& scored) {
+                return scored.second >= scores.front().second - OPENING_CHOICE;
+            });
+            opening.push_back(scores[random() % (size_t)good].first);
             board.make_move(opening.back());
         }
-        if (!board.is_game_over() && std::abs(judge.find_best_move(board, {.depth = 4}).score) < MAX_OPENING_SCORE)
+        const Score score = judge.find_best_move(board, {.depth = 2 * OPENING_DEPTH}).score;
+        if (std::abs(score) < MAX_OPENING_SCORE && std::ranges::find(openings, opening) == openings.end())
             openings.push_back(opening);
     }
     return openings;
@@ -200,6 +239,17 @@ TimeControl parse_time(const std::string& text) {
 }
 
 std::atomic<int> time_losses = 0;
+
+// Set by signals
+std::atomic<bool> paused = false, stopping = false;
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+void on_pause(int) { paused = !paused; }
+
+void on_stop(const int signal) {
+    stopping = true;
+    std::signal(signal, SIG_DFL);  // the next one ends the match at once
+}
 
 /// "/score/depth" from the last complete line an engine printed about its search
 std::string search_summary(const std::vector<std::string>& lines) {
@@ -241,6 +291,7 @@ double play(EngineProcess& white, EngineProcess& black, const Opening& opening, 
 
     for (int ply = 0; ply < MAX_GAME_PLIES; ++ply) {
         if (const auto result = board.game_result()) return *result;
+        while (paused && !stopping) std::this_thread::sleep_for(std::chrono::milliseconds(50));
         EngineProcess& engine = board.side_to_move() == Color::WHITE ? white : black;
         double& clock = clocks[(int)board.side_to_move()];
         const auto start = Clock::now();
@@ -323,6 +374,9 @@ int main(int argc, char** argv) try {
         return 2;
     }
     std::signal(SIGPIPE, SIG_IGN);  // a crashed engine is reported when reading from it
+    std::signal(SIGUSR1, on_pause);
+    std::signal(SIGINT, on_stop);
+    std::signal(SIGTERM, on_stop);
     const int games = (number_argument(argc, argv, 3, 300) + 1) / 2 * 2;  // two per opening
     const TimeControl time = parse_time(argc > 4 ? argv[4] : "15");
     const int workers = std::min(number_argument(argc, argv, 5, 4), games);
@@ -334,7 +388,8 @@ int main(int argc, char** argv) try {
         file.open(argv[9], std::ios::app);
         if (!file) throw std::runtime_error(std::string("Cannot write ") + argv[9]);
     }
-    const std::vector<Opening> openings = random_openings(games / 2, number_argument(argc, argv, 6, 1));
+    const std::map<std::string, double> finished = argc > 9 ? finished_games(argv[9]) : std::map<std::string, double>();
+    const std::vector<Opening> openings = varied_openings(games / 2, number_argument(argc, argv, 6, 1));
 
     std::atomic<int> next = 0, wins = 0, draws = 0, losses = 0;
     std::mutex error_mutex, file_mutex;
@@ -348,17 +403,23 @@ int main(int argc, char** argv) try {
         for (int i = 0; i < workers; ++i) threads.emplace_back([&] {
             try {
                 EngineProcess new_engine(new_spec, hash_mb), old_engine(old_spec, hash_mb);
-                for (int game; (game = next++) < games;) {
+                for (int game; !stopping && (game = next++) < games;) {
                     const bool new_is_white = game % 2 == 0;
-                    Record record;
-                    Record* const wanted = file.is_open() ? &record : nullptr;
-                    const double white_score = new_is_white ? play(new_engine, old_engine, openings[game / 2], time, wanted)
-                                                            : play(old_engine, new_engine, openings[game / 2], time, wanted);
-                    if (wanted) {
-                        const std::lock_guard lock(file_mutex);
-                        file << (white_score == 1 ? "1-0" : white_score == 0 ? "0-1" : "1/2-1/2") << ';'
-                             << argv[new_is_white ? 1 : 2] << ';' << argv[new_is_white ? 2 : 1] << ';' << record.ending
-                             << ';' << record.moves.substr(1) << std::endl;
+                    const Opening& opening = openings[game / 2];
+                    const std::string white = argv[new_is_white ? 1 : 2], black = argv[new_is_white ? 2 : 1];
+                    double white_score = 0;
+                    if (const auto known = finished.find(game_key(white, black, opening)); known != finished.end()) {
+                        white_score = known->second;
+                    } else {
+                        Record record;
+                        Record* const wanted = file.is_open() ? &record : nullptr;
+                        white_score = new_is_white ? play(new_engine, old_engine, opening, time, wanted)
+                                                   : play(old_engine, new_engine, opening, time, wanted);
+                        if (wanted) {
+                            const std::lock_guard lock(file_mutex);
+                            file << (white_score == 1 ? "1-0" : white_score == 0 ? "0-1" : "1/2-1/2") << ';' << white << ';'
+                                 << black << ';' << record.ending << ';' << record.moves.substr(1) << std::endl;
+                        }
                     }
                     const double score = new_is_white ? white_score : 1 - white_score;
                     ++(score == 1 ? wins : score == 0 ? losses : draws);
@@ -376,7 +437,8 @@ int main(int argc, char** argv) try {
         });
     }
     if (!error.empty()) throw std::runtime_error(error);
-    print_result(wins, draws, losses);
+    if (stopping) std::printf("Stopped after %d of %d games\n", wins + draws + losses, games);
+    if (wins + draws + losses > 0) print_result(wins, draws, losses);
     if (goal) std::printf("Goal of +%d Elo: %s\n", goal, verdict > 0 ? "reached" : verdict < 0 ? "out of reach" : "still open");
     if (time_losses > 0) std::printf("%d games were lost on time\n", (int)time_losses);
     return 0;
