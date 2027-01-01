@@ -702,3 +702,12 @@ at 200 ms per move with 32 MB hash, a fixed 1000 games with new openings: 329 wi
 losses, 53.1%, +22 Elo (+5 to +39). The same depth takes about 65% of the time v22 needs.
 
 So small gains that cannot be told from zero one by one are worth testing together.
+
+**v23 against Stockfish 17.1**, with the same openings, time (2 minutes + 1 second) and hash (64 MB)
+as v20 and v21, 50 games per level:
+
+| Stockfish level | v21 | v23 |
+|---|---|---|
+| 3000 | 24 wins, 9 draws, 17 losses, 57% | 22 wins, 14 draws, 14 losses, 58% |
+| 3190 | 5 wins, 18 draws, 27 losses, 28% | 6 wins, 19 draws, 25 losses, 31% |
+| Together | about 3039 (2979 to 3098) | about 3054 (2997 to 3110) |
