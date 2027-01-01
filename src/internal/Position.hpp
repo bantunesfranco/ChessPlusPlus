@@ -58,6 +58,9 @@ namespace chess::internal {
     [[nodiscard]] Hash state_hash(const Position& pos);
 
     [[nodiscard]] Bitboard attackers(const Position& pos, Square sq, Color by);
+
+    /// The same if these squares were occupied
+    [[nodiscard]] Bitboard attackers(const Position& pos, Square sq, Color by, Bitboard occupancy);
     [[nodiscard]] bool is_in_check(const Position& pos, Color color);
 
     /// Pieces of a side that may leave their king in check by moving
@@ -93,8 +96,8 @@ namespace chess::internal {
     /// Only captures and promotions, pseudo-legal
     void generate_pseudo_legal_tactical_moves(const Position& pos, MoveList& moves);
 
-    /// The number of legal moves, but no more than this many
-    [[nodiscard]] int count_legal_moves(const Position& pos, int limit);
+    /// The legal moves of a side in check, in the order of generate_pseudo_legal_moves
+    void generate_evasions(const Position& pos, MoveList& moves);
     [[nodiscard]] bool has_legal_move(const Position& pos);
 
     /// See Board::is_insufficient_material

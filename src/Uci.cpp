@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "chess/Board.hpp"
+#include "chess/Eval.hpp"
 #include "chess/Search.hpp"
 
 namespace chess {
@@ -27,17 +28,23 @@ constexpr int MAX_HASH_MB = 4096;
 constexpr milliseconds MOVE_OVERHEAD{50};
 
 // Moves the game is assumed to last when the GUI does not say
-constexpr int EXPECTED_MOVES_TO_GO = 22;
+constexpr int EXPECTED_MOVES_TO_GO = 16;
 
 /// If the GUI says how many moves the clock has to last for, plan for no more than this
 constexpr int MAX_MOVES_TO_GO = 40;
 
+/// More time for the middlegame, where most of the ground is lost, and less for the opening
+double phase_factor(const Board& board) {
+    if (Evaluator().get_phase(board) <= 10.0 / 24) return 1;  // endgame, such as a rook and two minor pieces each
+    return board.fullmove_number() <= 12 ? 0.6 : 1.2;
+}
+
 /// Share out the clock: a time to aim for, and a limit for moves that need more thought
 void set_clock_limits(SearchLimits& limits, const milliseconds remaining, const milliseconds increment,
-                      const int moves_to_go) {
+                      const int moves_to_go, const double factor) {
     const milliseconds available = std::max(remaining - MOVE_OVERHEAD, milliseconds(1));
     const milliseconds budget = remaining / std::clamp(moves_to_go, 1, MAX_MOVES_TO_GO) + increment * 3 / 4;
-    limits.target = std::clamp(budget, milliseconds(1), available);
+    limits.target = std::clamp(milliseconds((int64_t)((double)budget.count() * factor)), milliseconds(1), available);
 
     // Never spend most of the clock on one move, unless it is the last before new time
     const milliseconds most = moves_to_go == 1 ? available : std::max(available / 3, *limits.target);
@@ -138,6 +145,8 @@ private:
             std::string fen;
             while (args >> word && word != "moves") fen += (fen.empty() ? "" : " ") + word;
             next.load_fen(fen);
+            // Far more pieces than a game can have would have more moves than there is room for
+            if (!next.is_valid_position()) throw std::invalid_argument("position cannot occur in a game");
         } else {
             throw std::invalid_argument("position needs startpos or fen");
         }
@@ -160,19 +169,22 @@ private:
             }
             long long number = 0;
             if (word != "depth" && word != "movetime" && word != "movestogo" && word != "wtime" &&
-                word != "btime" && word != "winc" && word != "binc")
+                word != "btime" && word != "winc" && word != "binc" && word != "nodes" && word != "mate")
                 continue;
             if (!(args >> number)) throw std::invalid_argument(word + " needs a number");
 
             if (word == "depth") limits.depth = (int)std::clamp<long long>(number, 1, MAX_DEPTH);
+            else if (word == "mate") limits.depth = (int)std::clamp<long long>(number, 1, MAX_DEPTH / 2) * 2;
+            else if (word == "nodes") limits.nodes = (uint64_t)std::max(number, 1LL);
             else if (word == "movetime") limits.time = milliseconds(std::max(number, 1LL));
-            else if (word == "movestogo") moves_to_go = (int)std::clamp<long long>(number, 1, MAX_MOVES_TO_GO);
+            else if (word == "movestogo" && number > 0) moves_to_go = (int)std::min<long long>(number, MAX_MOVES_TO_GO);
             else if (word == (white ? "wtime" : "btime")) remaining = milliseconds(number);
             else if (word == (white ? "winc" : "binc")) increment = milliseconds(std::max(number, 0LL));
         }
-        if (remaining && !limits.time) set_clock_limits(limits, *remaining, increment, moves_to_go);
+        if (remaining && !limits.time)
+            set_clock_limits(limits, *remaining, increment, moves_to_go, phase_factor(board));
         if (infinite) limits = {.depth = MAX_DEPTH};
-        if (!limits.time && !limits.depth) infinite = true;  // a bare "go" has no end either
+        if (!limits.time && !limits.depth && !limits.nodes) infinite = true;  // a bare "go" has no end either
         if (infinite) limits.depth = MAX_DEPTH;
 
         search = std::jthread([this, limits, board = board, wait = infinite](const std::stop_token& stop) mutable {

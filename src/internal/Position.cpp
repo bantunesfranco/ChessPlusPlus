@@ -164,6 +164,10 @@ namespace chess::internal {
     }
 
     Bitboard attackers(const Position& pos, const Square sq, const Color by) {
+        return attackers(pos, sq, by, pos.occupancy_all);
+    }
+
+    Bitboard attackers(const Position& pos, const Square sq, const Color by, const Bitboard occupancy) {
         const auto& pieces = pos.pieces[(int)by];
         const Bitboard queens = pieces[(int)PieceType::QUEEN];
         // Look from the square outwards. A pawn attacks it from where an opposing pawn
@@ -171,8 +175,8 @@ namespace chess::internal {
         return (PAWN_ATTACKS[(int)opposite(by)][(int)sq] & pieces[(int)PieceType::PAWN])
              | (KNIGHT_ATTACKS[(int)sq] & pieces[(int)PieceType::KNIGHT])
              | (KING_ATTACKS[(int)sq] & pieces[(int)PieceType::KING])
-             | (bishop_attacks(sq, pos.occupancy_all) & (pieces[(int)PieceType::BISHOP] | queens))
-             | (rook_attacks(sq, pos.occupancy_all) & (pieces[(int)PieceType::ROOK] | queens));
+             | (bishop_attacks(sq, occupancy) & (pieces[(int)PieceType::BISHOP] | queens))
+             | (rook_attacks(sq, occupancy) & (pieces[(int)PieceType::ROOK] | queens));
     }
 
     bool is_in_check(const Position& pos, const Color color) {
@@ -294,12 +298,32 @@ namespace chess::internal {
         generate(pos, true, moves);
     }
 
-    int count_legal_moves(const Position& pos, const int limit) {
-        MoveList moves;
-        generate_pseudo_legal_moves(pos, moves);
-        int legal = 0;
-        for (size_t i = 0; i < moves.size() && legal < limit; ++i) legal += keeps_king_safe(pos, moves[i]);
-        return legal;
+    /// Squares between two on one line, or none
+    static Bitboard between(const Square a, const Square b) {
+        const Bitboard at_a = 1ULL << (int)a, at_b = 1ULL << (int)b;
+        if (rook_attacks(a, 0) & at_b) return rook_attacks(a, at_b) & rook_attacks(b, at_a);
+        if (bishop_attacks(a, 0) & at_b) return bishop_attacks(a, at_b) & bishop_attacks(b, at_a);
+        return 0;
+    }
+
+    void generate_evasions(const Position& pos, MoveList& moves) {
+        const Color us = pos.side_to_move, them = opposite(us);
+        const Square king = king_of(pos, us);
+        const Bitboard checkers = attackers(pos, king, them);
+        const Bitboard pinned = pinned_pieces(pos, us);
+        // The king must not step back along the line of the check, so he does not block it
+        const Bitboard without_king = clear_bit(pos.occupancy_all, king);
+        // Take the only checker or step in between. Against two, only the king can move.
+        const Bitboard useful = checkers & (checkers - 1) ? 0 : checkers | between(king, (Square)lsb(checkers));
+
+        MoveList pseudo_legal;
+        generate_pseudo_legal_moves(pos, pseudo_legal);
+        for (const Move move : pseudo_legal) {
+            const bool legal = move.from() == king      ? !attackers(pos, move.to(), them, without_king)
+                               : move.is_en_passant()   ? keeps_king_safe(pos, move)
+                                                        : get_bit(useful, move.to()) && !get_bit(pinned, move.from());
+            if (legal) moves.add(move);
+        }
     }
 
     bool has_legal_move(const Position& pos) {

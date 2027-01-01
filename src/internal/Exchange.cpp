@@ -33,7 +33,11 @@ namespace chess::internal {
         Bitboard occupied = clear_bit(pos.occupancy_all, move.from());
         if (move.is_en_passant()) occupied = clear_bit(occupied, make_square(square_file(target), square_rank(move.from())));
 
-        Bitboard all = attackers(pos, target, Color::WHITE) | attackers(pos, target, Color::BLACK);
+        // Bishops, rooks and queens are added below
+        Bitboard all = (PAWN_ATTACKS[(int)Color::BLACK][(int)target] & pos.pieces[(int)Color::WHITE][(int)PieceType::PAWN])
+                     | (PAWN_ATTACKS[(int)Color::WHITE][(int)target] & pos.pieces[(int)Color::BLACK][(int)PieceType::PAWN])
+                     | (KNIGHT_ATTACKS[(int)target] & both(PieceType::KNIGHT))
+                     | (KING_ATTACKS[(int)target] & both(PieceType::KING));
         Color side = opposite(pos.side_to_move);
         int count = 0;
         while (true) {

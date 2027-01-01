@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <vector>
 
@@ -41,7 +42,7 @@ namespace chess::internal {
             const int change = (error - total(found_in)) * weight / WEIGHT_SCALE;
             for (const size_t entry : found_in) {
                 if (entry == NOWHERE) continue;
-                corrections[entry] = std::clamp(corrections[entry] + change, -LIMIT, LIMIT);
+                corrections[entry] = (int16_t)std::clamp(corrections[entry] + change, -LIMIT, LIMIT);
             }
         }
 
@@ -52,6 +53,7 @@ namespace chess::internal {
         static constexpr int MAX_WEIGHT = 16;
         static constexpr int WEIGHT_SCALE = 256;
         static constexpr int LIMIT = MAX_CORRECTION * PRECISION;
+        static_assert(LIMIT <= INT16_MAX);
         static constexpr size_t SIZE = 1 << 14;  // of each table, for each side to move
 
         static constexpr size_t MOVES_SIZE = 1 << 16;
@@ -88,7 +90,7 @@ namespace chess::internal {
             return (mixed >> 50) * 2 + (size_t)pos.side_to_move;
         }
 
-        std::vector<int> corrections = std::vector<int>(NOWHERE + 1);
+        std::vector<int16_t> corrections = std::vector<int16_t>(NOWHERE + 1);
     };
 
 }  // namespace chess::internal

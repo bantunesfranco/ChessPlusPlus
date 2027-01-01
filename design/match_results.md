@@ -52,6 +52,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v21 | 20% faster; the capture search no longer reads a leftover note about an unrelated move | v20 | 1000 | 403 | 332 | 265 | 56.9% | +48 (+31 to +66) |
 | v22 | Uses remembered search scores as estimates, corrects its evaluation by the pieces too, searches less where one reply should refute | v21 | 1000 | 406 | 329 | 265 | 57.0% | +49 (+32 to +67) |
 | v23 | Searches less where a refutation is expected, deeper only after checks that matter, and corrects its evaluation by the last two moves | v22 | 1000 at 200 ms | 329 | 405 | 266 | 53.1% | +22 (+5 to +39) |
+| v24 | 30% faster; more time for the middlegame; fixes for an unproven move at the end of the time and for scores that skipped moves left too low | v23 | 500 at 10 s + 0.1 s | 146 | 293 | 61 | 58.5% | +60 (+41 to +79) |
 
 ## Single features
 
@@ -711,3 +712,54 @@ as v20 and v21, 50 games per level:
 | 3000 | 24 wins, 9 draws, 17 losses, 57% | 22 wins, 14 draws, 14 losses, 58% |
 | 3190 | 5 wins, 18 draws, 27 losses, 28% | 6 wins, 19 draws, 25 losses, 31% |
 | Together | about 3039 (2979 to 3098) | about 3054 (2997 to 3110) |
+
+## Use of the clock
+
+v23 spent only 60 to 65% of the time it planned per move and had half of its clock left at move 30.
+Two changes, 1000 games each with the old random openings, no game lost on time:
+
+- **Bolder:** plan for 16 more moves instead of 22.
+- **Split:** on top of it, 0.6 times the time up to move 12 and 1.2 times in the middlegame, which
+  makes about 15, 55 and 30% of the clock for opening, middlegame and endgame.
+
+| Version | Against | Clock | Wins | Draws | Losses | Score | Elo |
+|---|---|---|---|---|---|---|---|
+| Bolder | v23 | 5 s + 0.05 s | 289 | 440 | 271 | 50.9% | +6 (-8 to +21) |
+| Split | bolder | 5 s + 0.05 s | 294 | 438 | 268 | 51.3% | +9 (-5 to +23) |
+| Split | v23 | 10 s + 0.1 s | 269 | 484 | 247 | 51.1% | +8 (-7 to +22) |
+
+The bolder clock searched half a ply deeper in the opening, where there is hardly anything to gain,
+and no deeper in the middlegame. The split turned that around: its own score dropped by a pawn or
+more from one move to the next 142 times in the middlegame instead of 180. After move 50 it has 20%
+of the clock left, so there is no reserve for more.
+
+## Lost games, openings and error ranges
+
+Stockfish went through 60 of 250 lost games without one clear mistake. In 28 the loser was a pawn
+down for good before move 13, and in 21 of those it had started at least half a pawn down: of the
+openings of four random moves per side, 17% gave one side a pawn or more. `chess-match` now picks
+every opening move among those almost as good as the best one, which leaves 4%.
+
+Every opening is played with both colours, so the results so far are fair. But the error ranges
+took every game as independent. Worked out from pairs of games they are about 7% narrower; the
+ranges from here on, and in the table above, are of that kind.
+
+In 13,500 positions of 3000 games that both engines called about even, none of 30 features and no
+kind of pawn break went with winning or losing beyond chance.
+
+## v24
+
+A code review brought most of it:
+
+- **Speed:** 30% more positions per second with the same search, see `performance_notes.md`.
+- **Unproven moves:** if every move failed to reach the expected score, the one with the highest
+  bound went to the front, and was played if the time ran out during the next try. Now the old
+  best move stays in front.
+- **Skipped moves:** moves that could not reach alpha were skipped without leaving a trace, so the
+  score that was stored, and that the evaluation learned from, was too low.
+- **Checks at the root** did not count as sound, so they missed their extra ply.
+- The split of the clock from above.
+
+Against v23 at 10 s + 0.1 s with 32 MB hash and the new openings: 146 wins, 293 draws, 61 losses,
+58.5%, +60 Elo (+41 to +79) after 500 games. 1000 were planned; the match was ended at 500 because
+the result was clear. How much each part contributes was not measured.

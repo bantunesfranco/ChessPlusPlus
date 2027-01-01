@@ -109,9 +109,14 @@ void test_time_control() {
     assert(elapsed("go wtime 1000 btime 1000 movestogo 1\n") < 2000);
     // The clock has to last for more moves here, so no single one may take much of it
     assert(elapsed("go wtime 4000 btime 4000 movestogo 40\n") < 1500);
+    assert(elapsed("go wtime 20000 btime 20000 movestogo 0\n") < 5000);  // means nothing, so it is ignored
+    assert(elapsed("go nodes 5000\n") < 1000);
+    assert(elapsed("position fen 6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1\ngo mate 1\n") < 1000);
 }
 
 void test_options() {
+    // More moves than there is room for, in a position that cannot occur
+    assert(contains(run("position fen QQQQQQnk/Q5pp/Q6Q/Q6Q/Q6Q/Q6Q/Q6Q/KQQQQQQQ w - - 0 1\ngo depth 1\n"), "error"));
     const auto lines = run("setoption name Hash value 1\nsetoption name Clear Hash\nucinewgame\ngo depth 2\n");
     assert(!contains(lines, "error") && lines.back().starts_with("bestmove "));
 }

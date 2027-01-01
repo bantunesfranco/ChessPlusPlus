@@ -65,10 +65,14 @@ void check_check_squares(const Position& pos, const MoveList& moves) {
     }
 }
 
-/// Counting stops at the limit, but is right up to there
-void check_legal_count(const Position& pos, const MoveList& moves) {
-    const auto legal = (int)std::ranges::count_if(moves, [&](const Move move) { return keeps_king_safe(pos, move); });
-    for (const int limit : {1, 2, 4, 300}) assert(count_legal_moves(pos, limit) == std::min(legal, limit));
+/// Out of check, only legal moves are generated, in the same order
+void check_evasions(const Position& pos, const MoveList& moves) {
+    if (!is_in_check(pos, pos.side_to_move)) return;
+    MoveList legal, evasions;
+    for (const Move move : moves)
+        if (keeps_king_safe(pos, move)) legal.add(move);
+    generate_evasions(pos, evasions);
+    assert(std::ranges::equal(legal, evasions));
 }
 
 /// The evaluation with a memory has to agree with the one that works out everything
@@ -89,7 +93,7 @@ int play(Position pos, std::mt19937& random) {
         generate_pseudo_legal_moves(pos, moves);
         check_pins(pos, moves);
         check_check_squares(pos, moves);
-        check_legal_count(pos, moves);
+        check_evasions(pos, moves);
         generate_legal_moves(pos, moves);
         if (moves.empty()) break;
         if (!is_in_check(pos, pos.side_to_move) && random() % 8 == 0) {

@@ -119,7 +119,8 @@ namespace chess::internal {
             if (mb_size <= 0) throw std::invalid_argument("Transposition table size must be positive");
             // Round down to a power of 2 so that a mask can pick the bucket
             const size_t count = std::bit_floor(static_cast<size_t>(mb_size) * 1024 * 1024 / sizeof(Bucket));
-            buckets.assign(count, Bucket{});
+            decltype(buckets)().swap(buckets);  // gives the memory back first
+            buckets.resize(count);
             mask = count - 1;
         }
 

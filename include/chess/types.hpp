@@ -70,7 +70,7 @@ namespace chess {
     }
 
     constexpr PieceType get_piece_type(const Piece p) {
-        return p == Piece::NONE ? PieceType::NONE : PieceType(static_cast<int>(p) % 6);
+        return PieceType(static_cast<int>(p) - (p >= Piece::BLACK_PAWN ? 6 : 0));  // NONE follows the black pieces
     }
 
     /// Color of a piece. Piece::NONE has no color, so check for it first.

@@ -106,15 +106,16 @@ bool has_pieces(const Position& pos, const Color color) {
 }
 
 /// Tells which pseudo-legal moves leave the own king in check. Most need no look at the
-/// board: only the king, pinned pieces and pawns that take en passant can expose it.
+/// board: only the king, pinned pieces and pawns that take en passant can expose it. Out of
+/// check, only legal ones are generated.
 class LegalityCheck {
 public:
     LegalityCheck(const Position& pos, const bool in_check)
-        : us(pos.side_to_move), suspects(in_check ? ~0ULL : internal::pinned_pieces(pos, us) |
-                                                                pos.pieces[(int)us][(int)PieceType::KING]) {}
+        : us(pos.side_to_move), in_check(in_check),
+          suspects(in_check ? 0 : internal::pinned_pieces(pos, us) | pos.pieces[(int)us][(int)PieceType::KING]) {}
 
     [[nodiscard]] bool plainly_legal(const Move move) const {
-        return !internal::get_bit(suspects, move.from()) && !move.is_en_passant();
+        return in_check || (!internal::get_bit(suspects, move.from()) && !move.is_en_passant());
     }
 
     [[nodiscard]] bool legal(const Move move, const Position& next) const {
@@ -123,6 +124,7 @@ public:
 
 private:
     Color us;
+    bool in_check;  // then only legal moves are generated
     internal::Bitboard suspects;
 };
 
@@ -224,6 +226,8 @@ public:
         killers[ply][1] = killers[ply][0];
         killers[ply][0] = m;
     }
+
+    [[nodiscard]] std::array<Move, 2> at(const int ply) const { return killers[ply]; }
 
     [[nodiscard]] bool is_killer(const int ply, const Move m) const {
         return killers[ply][0] == m || killers[ply][1] == m;
@@ -403,6 +407,7 @@ private:
     bool aborted = false;
     std::stop_token stop_token;
     std::optional<Clock::time_point> deadline;  // only set once depth 1 is complete
+    uint64_t node_limit = UINT64_MAX;           // likewise
 
     bool should_abort();
     Score static_evaluation(const Position& pos) {
@@ -458,10 +463,11 @@ public:
         const FollowUps follow_ups = engine.follow_ups(ply);
         // Equally good moves keep their order, thanks to the low bits
         const size_t size = moves.size();
+        const auto [killer, other_killer] = engine.killers.at(ply);
         for (size_t i = 0; i < size; ++i) {
             const Move move = moves[i];
-            const bool plain = !move.is_capture() && !move.is_promotion() && move != ttmove &&
-                               !engine.killers.is_killer(ply, move);
+            const bool plain = !move.is_capture() && !move.is_promotion() && move != ttmove && move != killer &&
+                               move != other_killer;
             const int score = plain ? engine.quiet_score(move, pos, follow_ups)
                                     : engine.move_score(move, pos, ttmove, ply, follow_ups);
             scores[i] = score * 256 + (255 - (int)i);
@@ -571,7 +577,7 @@ bool Engine::Impl::should_abort() {
     if (aborted) return true;
     if (stop_requested.load(std::memory_order_relaxed) || stop_token.stop_requested())
         aborted = true;
-    else if (deadline && nodes % 1024 == 0 && Clock::now() >= *deadline)
+    else if (nodes >= node_limit || (deadline && nodes % 1024 == 0 && Clock::now() >= *deadline))
         aborted = true;
     return aborted;
 }
@@ -658,7 +664,7 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
     MoveList moves;
     if (in_check) {
         // Every reply matters
-        internal::generate_pseudo_legal_moves(pos, moves);
+        internal::generate_evasions(pos, moves);
     } else {
         // Stand-pat: the side to move can usually do at least as well as doing nothing
         best_score = better_estimate(corrections.correct(pos, static_evaluation(pos), last_moves(ply)), entry, ply);
@@ -675,9 +681,11 @@ Score Engine::Impl::quiescence(const Position& pos, Score alpha, const Score bet
         if (!in_check && config.use_selective_search) {
             if (picker.losing()) break;
             // Not even winning the piece for free would be enough
-            if (!move.is_promotion() &&
-                stand_pat + captured_value(pos, move) + CAPTURE_MARGIN <= alpha)
+            const Score within_reach = stand_pat + captured_value(pos, move) + CAPTURE_MARGIN;
+            if (!move.is_promotion() && within_reach <= alpha) {
+                best_score = std::max(best_score, within_reach);  // see negamax
                 continue;
+            }
         }
 
         Position next = pos;
@@ -729,8 +737,10 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     // Do not stop in the middle of an attack: look deeper after a check that leaves a single way
     // out, or few and does not lose material. The limit keeps long series of checks from taking
     // over the search.
+    MoveList moves;
+    if (in_check) internal::generate_evasions(pos, moves);
     if (config.use_selective_search && in_check && ply < 2 * root_depth) {
-        const int ways_out = internal::count_legal_moves(pos, 4);
+        const size_t ways_out = moves.size();
         if (ways_out <= 1 || (ways_out <= 3 && ply > 0 && line[ply - 1].sound)) ++depth;
     }
 
@@ -800,8 +810,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         }
     }
 
-    MoveList moves;
-    internal::generate_pseudo_legal_moves(pos, moves);
+    if (!in_check) internal::generate_pseudo_legal_moves(pos, moves);
     MovePicker picker(*this, moves, pos, ttmove, ply);
     const LegalityCheck check(pos, in_check);
     const internal::CheckSquares check_squares(pos);
@@ -823,8 +832,13 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
             if (!selective || gives_check || move_number == 1 || is_mate(best_score)) return false;
             // Quiet moves that come late, or that cannot make up for being far behind
             const bool late = move_number > late_move_limit(depth, improving);
-            const bool far_behind = static_score + PRUNING_MARGIN * (depth + 1) <= alpha;
-            if (quiet && depth <= MAX_PRUNING_DEPTH && (late || far_behind)) return true;
+            const Score within_reach = static_score + PRUNING_MARGIN * (depth + 1);
+            const bool far_behind = within_reach <= alpha;
+            if (quiet && depth <= MAX_PRUNING_DEPTH && (late || far_behind)) {
+                // The position may still be worth that much, so do not remember it as worse
+                if (far_behind) best_score = std::max(best_score, within_reach);
+                return true;
+            }
             return picker.losing() && depth <= MAX_HOPELESS_DEPTH &&
                    internal::exchange_score(pos, move) < -HOPELESS_LOSS;
         };
@@ -933,6 +947,7 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
                                const bool score_all_moves, std::vector<RootMove>& root_moves) {
     std::vector<RootMove> scored = root_moves;
     Score best_score = -INFINITE_SCORE;
+    const Score original_alpha = alpha;
     size_t best = 0;
     bool found = false;
 
@@ -944,6 +959,7 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
         const Piece moved = internal::piece_at(root, scored[i].move.from());
         line[0].played = ContinuationHistory::index(moved, scored[i].move.to());
         const bool gives_check = internal::is_in_check(next, next.side_to_move);
+        line[0].sound = gives_check && internal::exchange_score(root, scored[i].move) >= 0;
         const uint64_t nodes_before = nodes;
         Score score;
         if (i == 0 || score_all_moves) {
@@ -970,8 +986,10 @@ bool Engine::Impl::search_root(const Position& root, const int depth, Score alph
     if (aborted && (!found || score_all_moves)) return false;
 
     // Best first and the rest in their old order, or everything sorted if all the
-    // scores are exact
-    std::rotate(scored.begin(), scored.begin() + best, scored.begin() + best + 1);
+    // scores are exact. If no move reached the window, none is known to be better than the
+    // one that was best before.
+    if (best_score <= original_alpha) scored[0].score = best_score;
+    else std::rotate(scored.begin(), scored.begin() + best, scored.begin() + best + 1);
     if (score_all_moves)
         std::ranges::stable_sort(scored, std::ranges::greater{}, &RootMove::score);
     root_moves = std::move(scored);
@@ -988,7 +1006,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
 
     const Clock::time_point start = Clock::now();
     std::optional<std::chrono::milliseconds> time = limits.time;
-    if (!limits.depth && !time) time = DEFAULT_SEARCH_TIME;
+    if (!limits.depth && !time && !limits.nodes) time = DEFAULT_SEARCH_TIME;
     if (time) time = std::min<std::chrono::milliseconds>(*time, std::chrono::years(1));  // keep start + time in range
 
     const auto& game = internal::BoardAccess::impl(board);
@@ -1008,6 +1026,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
     nodes = 0;
     aborted = false;
     deadline.reset();
+    node_limit = UINT64_MAX;
     stop_requested = false;
     stop_token = limits.stop;
 
@@ -1072,6 +1091,7 @@ SearchResult Engine::Impl::search(const Board& board, const SearchLimits& limits
             for (const RootMove& move : root_moves) total += move.nodes;
             if (manager->enough(result, total ? (double)root_moves[0].nodes / (double)total : 1)) break;
         }
+        node_limit = limits.nodes.value_or(UINT64_MAX);
         if (time) {
             deadline = start + *time;
             if (Clock::now() >= *deadline) break;
