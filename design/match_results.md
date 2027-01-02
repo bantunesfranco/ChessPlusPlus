@@ -53,6 +53,7 @@ processor core free. For a small effect, play 1000 games or more.
 | v22 | Uses remembered search scores as estimates, corrects its evaluation by the pieces too, searches less where one reply should refute | v21 | 1000 | 406 | 329 | 265 | 57.0% | +49 (+32 to +67) |
 | v23 | Searches less where a refutation is expected, deeper only after checks that matter, and corrects its evaluation by the last two moves | v22 | 1000 at 200 ms | 329 | 405 | 266 | 53.1% | +22 (+5 to +39) |
 | v24 | 30% faster; more time for the middlegame; fixes for an unproven move at the end of the time and for scores that skipped moves left too low | v23 | 500 at 10 s + 0.1 s | 146 | 293 | 61 | 58.5% | +60 (+41 to +79) |
+| v25 | ProbCut, two plies deeper if one move is by far the only good one, keeps late quiet moves with a good record | v24 | 500 at 10 s + 0.1 s | 119 | 295 | 86 | 53.3% | +23 (+5 to +41) |
 
 ## Single features
 
@@ -763,3 +764,24 @@ A code review brought most of it:
 Against v23 at 10 s + 0.1 s with 32 MB hash and the new openings: 146 wins, 293 draws, 61 losses,
 58.5%, +60 Elo (+41 to +79) after 500 games. 1000 were planned; the match was ended at 500 because
 the result was clear. How much each part contributes was not measured.
+
+## Old ideas tried again (v25)
+
+Five ideas that had brought nothing provable were tried again on v24, in two bundles, with the bugs
+fixed and with sensible openings:
+
+- **Search:** late quiet moves with a good record are not skipped (+8 on v20), two plies deeper if
+  one move is by far the only good one (+2 on v22), ProbCut (0 on v22).
+- **Judgement:** pawn breaks (+4 on v13), with their 8 weights fitted again to Stockfish's scores,
+  which did not change the error, and a bonus for the side to move (+3 on v20).
+
+Against v24 with 32 MB hash:
+
+| Bundle | Time | Games | Wins | Draws | Losses | Score | Elo | Kept |
+|---|---|---|---|---|---|---|---|---|
+| Search | 50 ms per move | 1000 | 292 | 468 | 240 | 52.6% | +18 (+2 to +34) | |
+| Search, other openings | 10 s + 0.1 s | 500 | 119 | 295 | 86 | 53.3% | +23 (+5 to +41) | yes, v25 |
+| Judgement | 50 ms per move | 1000 | 250 | 502 | 248 | 50.1% | +1 (-15 to +16) | no |
+
+How much each of the three search ideas contributes was not measured. Pawn breaks have now
+brought nothing on v13 and v24, nor in any of the checks in between.

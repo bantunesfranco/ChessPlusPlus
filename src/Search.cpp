@@ -67,6 +67,15 @@ constexpr int MIN_DEPTH_WITHOUT_MOVE = 4;
 // From this depth on, check whether the best known move is the only good one
 constexpr int MIN_SINGULAR_DEPTH = 7;
 
+// It is by far the only good one if all others are at least this much worse
+constexpr Score FAR_WORSE = 20;
+
+// From this depth on, see whether a capture is so good that a shallower search settles it.
+// It has to come out this much better than needed.
+constexpr int MIN_PROBCUT_DEPTH = 5;
+constexpr int PROBCUT_REDUCTION = 4;
+constexpr Score PROBCUT_MARGIN = 180;
+
 /// How many plies less to search the n-th move. Good moves tend to come first.
 int late_move_reduction(const int depth, const int move_number) {
     static const auto table = [] {
@@ -91,6 +100,10 @@ constexpr Score CAPTURE_MARGIN = 150;
 // deep it is searched. Of those that lose less than a pawn, one in 30 does.
 constexpr Score HOPELESS_LOSS = 200;
 constexpr int MAX_HOPELESS_DEPTH = 8;
+
+// Late quiet moves with a record this good are searched all the same: 1 to 3% of them are
+// good enough, ten times as many as of the others
+constexpr int GOOD_RECORD = 4'000;
 
 /// After this many moves without success, the remaining quiet ones are skipped. Skipping
 /// twice as early only pays off where the position is not getting better.
@@ -792,6 +805,40 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
     if (config.use_selective_search && depth >= MIN_DEPTH_WITHOUT_MOVE && ttmove == Move() && excluded == Move())
         --depth;
 
+    // If a capture comes out far too good for the opponent in a shallower search, a deeper one
+    // would hardly change that
+    const Score more_than_needed = beta + PROBCUT_MARGIN;
+    const bool known_to_fail = entry && entry->depth >= depth - PROBCUT_REDUCTION + 1 &&
+                               score_from_tt(entry->score, ply) < more_than_needed;
+    if (selective && depth >= MIN_PROBCUT_DEPTH && excluded == Move() && !known_to_fail) {
+        MoveList captures;
+        internal::generate_pseudo_legal_tactical_moves(pos, captures);
+        MovePicker picker(*this, captures, pos, ttmove, ply);
+        const LegalityCheck check(pos, in_check);
+        while (const std::optional<Move> move = picker.next()) {
+            if (picker.losing()) break;
+            if (static_score + internal::exchange_score(pos, *move) < more_than_needed) continue;
+            Position next = pos;
+            internal::apply_move(next, *move);
+            ttable.prefetch(next.zobrist_hash);
+            if (!check.legal(*move, next)) continue;
+            line[ply].played = ContinuationHistory::index(internal::piece_at(pos, move->from()), move->to());
+
+            const bool gives_check = internal::is_in_check(next, next.side_to_move);
+            Score score = -quiescence(next, -more_than_needed, -more_than_needed + 1, ply + 1, gives_check);
+            if (!aborted && score >= more_than_needed)
+                score = search_child(next, depth - PROBCUT_REDUCTION, more_than_needed - 1, more_than_needed, ply,
+                                     gives_check, !expect_cut);
+            if (aborted) return 0;
+            if (score >= more_than_needed) {
+                store_result(pos, score, depth - PROBCUT_REDUCTION + 1, more_than_needed - 1, more_than_needed, ply,
+                             *move);
+                return score;
+            }
+        }
+        pv.clear(ply);
+    }
+
     // Is the best known move the only good one? Then everything depends on it, so search
     // it deeper. To find out, search the others less deep and see if any comes close.
     int extension = 0;
@@ -804,7 +851,7 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
                 negamax(pos, (depth - 1) / 2, close - 1, close, ply, in_check, expect_cut, true, ttmove);
             if (aborted) return 0;
             pv.clear(ply);  // of what that search left there
-            if (others < close) extension = 1;
+            if (others < close) extension = !open_window && others < close - FAR_WORSE ? 2 : 1;
             else if (close >= beta && !open_window) return close;  // several moves are too good for the opponent
             else if (known >= beta || expect_cut) extension = -1;  // others are about as good, so less depends on it
         }
@@ -831,7 +878,8 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
         const auto skip = [&](const bool gives_check) {
             if (!selective || gives_check || move_number == 1 || is_mate(best_score)) return false;
             // Quiet moves that come late, or that cannot make up for being far behind
-            const bool late = move_number > late_move_limit(depth, improving);
+            const bool late = move_number > late_move_limit(depth, improving) &&
+                              (!quiet || quiet_score(move, pos, follow_ups(ply)) < GOOD_RECORD);
             const Score within_reach = static_score + PRUNING_MARGIN * (depth + 1);
             const bool far_behind = within_reach <= alpha;
             if (quiet && depth <= MAX_PRUNING_DEPTH && (late || far_behind)) {
@@ -851,8 +899,9 @@ Score Engine::Impl::negamax(const Position& pos, int depth, Score alpha, const S
             ++move_number;
             line[ply].played = played;
             if (skip(*foreseen)) {
-                // The other quiet moves come even later, so they would all be skipped as well
-                if (quiet && !quiets_dropped) {
+                // The other quiet moves come even later, so they would all be skipped as well. Only
+                // killers come before others that may have a better record.
+                if (quiet && !quiets_dropped && !killers.is_killer(ply, move)) {
                     quiets_dropped = true;
                     picker.drop([&](const Move other) {
                         return !other.is_capture() && !other.is_promotion() && check.plainly_legal(other) &&
